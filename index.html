@@ -83,6 +83,10 @@ table.tabel-input input{padding:7px 8px;font-size:13px}
 .acuan-pasar-baris{display:grid;grid-template-columns:72px minmax(0,1fr) auto;gap:6px;align-items:center;padding:5px 6px;border-radius:6px;background:#fff;border:1px solid #D8E7F7;font-size:9.5px}
 .acuan-pasar-baris span{color:var(--abu)}.acuan-pasar-baris em{font-style:normal;min-width:0}.acuan-pasar-baris strong{color:var(--navy);white-space:nowrap}
 .saran-acuan-pasar small{display:block;margin-top:5px;color:var(--abu);line-height:1.4}
+.acuan-pasar-baris small{grid-column:1/-1;margin-top:0;padding:2px 4px;border-radius:4px}
+.saran-acuan-pasar .acuan-pasar-baris .pasar-lama,.pasar-lokasi .pasar-lama{color:#991B1B}
+.saran-acuan-pasar .acuan-pasar-baris .pasar-waspada,.pasar-lokasi .pasar-waspada{color:#92400E}
+.saran-acuan-pasar .acuan-pasar-baris .pasar-segar,.pasar-lokasi .pasar-segar{color:#166534}
 .harga-pasar-input{margin-top:6px;padding:8px 9px;border:1px solid #B9D5F2;border-radius:8px;background:#F2F8FF;font-size:10.5px;line-height:1.45;color:var(--tinta)}
 .harga-pasar-input b{display:block;color:var(--navy);margin-bottom:3px;font-size:11px}
 .harga-pasar-input .pasar-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px}
@@ -364,9 +368,13 @@ dialog::backdrop{background:rgba(10,18,40,.55)}
       </div>
       <div class="baris">
         <div>
-          <label for="pelanggan">Tuan / Toko</label>
-          <input id="pelanggan" type="text" list="daftarPelanggan" placeholder="cth: SPPG CITEUREUP">
-          <datalist id="daftarPelanggan"></datalist>
+          <label for="pelanggan">Dapur</label>
+          <select id="pelanggan" required>
+            <option value="">— Pilih dapur —</option>
+            <option value="SPPG CITEUREUP">SPPG CITEUREUP</option>
+            <option value="SPPG JATIWARNA">SPPG JATIWARNA</option>
+            <option value="SPPG CIMANGGIS">SPPG CIMANGGIS</option>
+          </select>
         </div>
       </div>
     </div>
@@ -814,6 +822,7 @@ async function muatDB(){
    Aman dipanggil berulang: hanya menambah, tidak menghapus. Harga memakai
    invoice terbaru sebagai yang berlaku (diurut naik lalu ditimpa). */
 function bangunDaftarDariInvoice(){
+  katalogBarangCache=null;
   const urut = [...db.invoices].sort((a,b)=>(a.diubah||'').localeCompare(b.diubah||''));
   urut.forEach(inv=>{
     const dapur = (inv.pelanggan||'').trim();
@@ -843,11 +852,16 @@ function catatHarga(dapur, nama, harga, diam){
   db.hargaPerDapur[dapur][nama.toLowerCase()] = {nama, harga};
   if(!diam) simpanDB();
 }
-function hargaTerakhir(dapur, nama){
-  nama=(nama||'').trim().toLowerCase(); if(!nama) return null;
-  const d=(dapur||'').trim();
-  if(d && db.hargaPerDapur[d] && db.hargaPerDapur[d][nama]) return db.hargaPerDapur[d][nama].harga;
-  if(db.hargaPerDapur['_umum'] && db.hargaPerDapur['_umum'][nama]) return db.hargaPerDapur['_umum'][nama].harga;
+function hargaTerakhir(dapur, nama, unit){
+  if(!dapur||!nama||!unit) return null;
+  const key=standarBarang(nama,unit).key;
+  const urut=[...db.invoices].sort((a,b)=>(b.diubah||'').localeCompare(a.diubah||''));
+  for(const inv of urut){
+    if(normalHargaTeks(inv.pelanggan)!==normalHargaTeks(dapur)) continue;
+    for(const it of inv.items||[]){
+      if(standarBarang(it.name,it.unit).key===key && Number(it.price)>0) return Number(it.price);
+    }
+  }
   return null;
 }
 function gabungHarga(sumber){
@@ -986,26 +1000,39 @@ function htmlAcuanPasarAutocomplete(teks){
   let baris='';
   keys.forEach(key=>DAPUR_PASAR.forEach(dapur=>{
     const h=hargaPasarTerbaru(dapur,key); if(!h) return;
-    baris+=`<div class="acuan-pasar-baris"><span>${esc(LABEL_DAPUR_PASAR[dapur].split(' · ')[0])}${h.pasar?.length?` · ${esc(h.pasar.join(' & '))}`:''}</span><em>${esc(h.nama)}</em><strong>${rupiah(Math.round(h.nilai))}/${esc(h.unit)}</strong></div>`;
+    const segar=statusKesegaranPasar(h.tanggal);
+    baris+=`<div class="acuan-pasar-baris"><span>${esc(LABEL_DAPUR_PASAR[dapur].split(' · ')[0])}${h.pasar?.length?` · ${esc(h.pasar.join(' & '))}`:''}</span><em>${esc(h.nama)}</em><strong>${rupiah(Math.round(h.nilai))}/${esc(h.unit)}</strong><small class="${segar.kelas}">${esc(tglIndo(h.tanggal))} · ${esc(segar.teks)}</small></div>`;
   }));
   if(!baris) return hargaPasarMemuat?'<div class="saran-acuan-pasar"><b>Acuan harga pasar resmi</b><small>Sedang memuat data…</small></div>':'';
   return `<div class="saran-acuan-pasar"><b>Acuan harga pasar resmi · nama mengikuti sumber</b><div class="acuan-pasar-grid">${baris}</div><small>Hanya acuan komoditas umum; tidak menyamakan merek, kualitas, potongan, frozen, fillet, atau varian barang.</small></div>`;
 }
+let katalogBarangCache=null;
+function katalogBarang(){
+  if(katalogBarangCache) return katalogBarangCache;
+  const map=new Map();
+  db.invoices.forEach(inv=>(inv.items||[]).forEach(it=>{
+    if(!(it.name||'').trim()) return;
+    const s=standarBarang(it.name,it.unit);
+    if(s.unit==='-') return;
+    const ada=map.get(s.key);
+    if(ada) ada.jumlah++;
+    else map.set(s.key,{...s,jumlah:1});
+  }));
+  katalogBarangCache=[...map.values()];
+  return katalogBarangCache;
+}
 function daftarNamaAutocompleteBarang(teks){
   const q=normalNamaHarga(teks); if(!q) return [];
-  const semua=[...db.barangList];
-  const unik=new Map();
-  semua.forEach(nama=>{ const k=normalNamaHarga(nama); if(k&&!unik.has(k)) unik.set(k,nama); });
-  return [...unik.entries()].filter(([k])=>k.includes(q)).sort((a,b)=>{
-    const aAwal=a[0].startsWith(q)?0:1, bAwal=b[0].startsWith(q)?0:1;
-    return aAwal-bAwal || a[0].length-b[0].length || a[1].localeCompare(b[1],'id');
-  }).slice(0,8).map(([,nama])=>nama);
+  return katalogBarang().filter(s=>normalNamaHarga(s.nama).includes(q)).sort((a,b)=>{
+    const an=normalNamaHarga(a.nama),bn=normalNamaHarga(b.nama);
+    return (an.startsWith(q)?0:1)-(bn.startsWith(q)?0:1) || b.jumlah-a.jumlah || an.localeCompare(bn,'id');
+  }).slice(0,8);
 }
 function tampilkanSaranBarang(input){
   const box=input.closest('.item-nama-wrap')?.querySelector('.saran-barang'); if(!box) return;
   const saran=daftarNamaAutocompleteBarang(input.value), acuan=htmlAcuanPasarAutocomplete(input.value);
   if(!saran.length&&!acuan){ box.hidden=true; box.innerHTML=''; input.setAttribute('aria-expanded','false'); return; }
-  box.innerHTML=acuan+saran.map(nama=>`<button type="button" role="option" data-saran-barang="${esc(nama)}" data-i="${esc(input.dataset.i)}"><b>${esc(nama)}</b></button>`).join('');
+  box.innerHTML=acuan+saran.map(s=>`<button type="button" role="option" data-saran-barang="${esc(s.nama)}" data-saran-unit="${esc(s.unit)}" data-i="${esc(input.dataset.i)}"><b>${esc(s.nama)}</b> · ${esc(s.unit)}</button>`).join('');
   box.hidden=false; input.setAttribute('aria-expanded','true');
 }
 function tutupSaranBarang(input){
@@ -1023,7 +1050,7 @@ function perbaruiInfoHargaPasar(input){
   if(hargaPasarMemuat&&!hargaPasar.length){ box.hidden=false; box.innerHTML=hint+'<b>Harga pasar resmi</b>Sedang mengambil data terbaru…'; return; }
   const data=DAPUR_PASAR.map(dapur=>({dapur,harga:hargaPasarTerbaru(dapur,key)}));
   if(!data.some(x=>x.harga)){ box.hidden=false; box.innerHTML=hint+'<b>Harga pasar resmi</b>Belum tersedia untuk barang ini.'; return; }
-  box.innerHTML=hint+`<b>Harga pasar resmi · nama mengikuti sumber</b><div class="pasar-grid">${data.map(x=>`<div class="pasar-lokasi"><span>${esc(LABEL_DAPUR_PASAR[x.dapur].split(' · ')[0])}${x.harga?.pasar?.length?` · ${esc(x.harga.pasar.join(' & '))}`:''}</span>${x.harga?`<em>${esc(x.harga.nama)}</em>`:''}<strong>${x.harga?rupiah(Math.round(x.harga.nilai)):'—'}${x.harga?`/${esc(x.harga.unit)}`:''}</strong>${x.harga?`<span>${esc(tglIndo(x.harga.tanggal))}</span>`:''}</div>`).join('')}</div><div style="margin-top:4px;color:var(--abu)">Acuan wilayah; konfirmasi kembali sebelum menetapkan harga invoice.</div>`;
+  box.innerHTML=hint+`<b>Harga pasar resmi · nama mengikuti sumber</b><div class="pasar-grid">${data.map(x=>`<div class="pasar-lokasi"><span>${esc(LABEL_DAPUR_PASAR[x.dapur].split(' · ')[0])}${x.harga?.pasar?.length?` · ${esc(x.harga.pasar.join(' & '))}`:''}</span>${x.harga?`<em>${esc(x.harga.nama)}</em>`:''}<strong>${x.harga?rupiah(Math.round(x.harga.nilai)):'—'}${x.harga?`/${esc(x.harga.unit)}`:''}</strong>${x.harga?`<span class="${statusKesegaranPasar(x.harga.tanggal).kelas}">${esc(tglIndo(x.harga.tanggal))} · ${esc(statusKesegaranPasar(x.harga.tanggal).teks)}</span>`:''}</div>`).join('')}</div><div style="margin-top:4px;color:var(--abu)">Acuan wilayah; harga kedaluwarsa jangan dipakai untuk menetapkan harga invoice.</div>`;
   box.hidden=false;
 }
 function perbaruiSemuaInfoHargaPasar(){
@@ -1047,7 +1074,7 @@ $('tbodyBarang').addEventListener('input', e=>{
     // auto-isi harga terakhir bila kolom harga masih kosong
     if(items[i].price==='' || items[i].price==null){
       const dapur = $('pelanggan').value.trim();
-      const h = hargaTerakhir(dapur, el.value);
+      const h = hargaTerakhir(dapur, el.value,items[i].unit);
       if(h){
         items[i].price = h;
         const inpHarga = el.closest('tr').querySelector('input[data-k="price"]');
@@ -1079,14 +1106,13 @@ $('tbodyBarang').addEventListener('keydown', e=>{
 $('tbodyBarang').addEventListener('click', e=>{
   const pilihan=e.target.closest('[data-saran-barang]');
   if(pilihan){
-    const i=+pilihan.dataset.i, nama=pilihan.dataset.saranBarang;
+    const i=+pilihan.dataset.i, nama=pilihan.dataset.saranBarang, unit=pilihan.dataset.saranUnit;
     const input=$('tbodyBarang').querySelector(`input[data-i="${i}"][data-k="name"]`);
     if(!input||!items[i]) return;
-    items[i].name=nama; input.value=nama; tutupSaranBarang(input);
-    const key=kunciPasarDariNama(nama), contoh=key?hargaPasar.find(x=>x.commodity_key===key):null;
-    if(contoh&&!items[i].unit){ items[i].unit=contoh.unit; const unitInput=input.closest('tr').querySelector('input[data-k="unit"]'); if(unitInput) unitInput.value=contoh.unit; }
+    items[i].name=nama; items[i].unit=unit; input.value=nama; tutupSaranBarang(input);
+    const unitInput=input.closest('tr').querySelector('input[data-k="unit"]'); if(unitInput) unitInput.value=unit;
     if(items[i].price===''||items[i].price==null){
-      const h=hargaTerakhir($('pelanggan').value.trim(),nama);
+      const h=hargaTerakhir($('pelanggan').value.trim(),nama,unit);
       if(h){ items[i].price=h; const p=input.closest('tr').querySelector('input[data-k="price"]'); if(p) p.value=angkaID(h); }
     }
     perbaruiInfoHargaPasar(input); perbarui(); input.focus(); return;
@@ -1432,7 +1458,10 @@ function ambilForm(){
     no: statusAlur(inv0)==='issued' ? $('noInv').value.trim() : '',
     tanggal: $('tgl').value,
     pelanggan: $('pelanggan').value.trim(),
-    items: barisValid().map(it=>({qty:it.qty, unit:it.unit, name:it.name, price:+it.price||0})),
+    items: barisValid().map(it=>{
+      const s=standarBarang(it.name,it.unit);
+      return {qty:it.qty,unit:s.unit==='-'?'':s.unit,name:s.nama,price:+it.price||0};
+    }),
     total: totalSemua(),
     bank: {bank:$('bank').value.trim(), an:$('an').value.trim(), rek:$('rek').value.trim()},
     ttdNama: $('ttdNama').value.trim(),
@@ -1486,6 +1515,7 @@ async function simpanInvoiceLokal(inv){
   normalisasiInvoice(inv);
   const idx = db.invoices.findIndex(x=>x.id===inv.id);
   if(idx>=0) db.invoices[idx]=inv; else db.invoices.unshift(inv);
+  katalogBarangCache=null;
   idAktif = inv.id;
   if(statusAlur(inv)==='issued') catatNomor(inv.no, inv.tanggal);
   db.bank = inv.bank;
@@ -1509,6 +1539,10 @@ async function terbitkanInvoice(diam){
   const aktif=idAktif ? db.invoices.find(x=>x.id===idAktif) : null;
   if(aktif && statusAlur(aktif)==='issued') return aktif;
   let inv=ambilForm();
+  if(!DAPUR_PASAR.includes(inv.pelanggan)){
+    info('Pilih dapur sebelum menerbitkan invoice.','var(--merah)');
+    $('pelanggan').focus(); return null;
+  }
   const idDraft=inv.id;
   const idSumberRevisi=inv.revision_of||null;
   if(inv.items.length===0){ if(!diam) info('Belum ada barang.','var(--merah)'); return null; }
@@ -1826,7 +1860,7 @@ function normalSatuanHarga(v){
   const unit=normalHargaTeks(v).replace(/[^\p{L}\p{N}]+/gu,'');
   return SATUAN_HARGA[unit]||unit||'-';
 }
-const SATUAN_STANDAR={kg:'kg',kilogram:'kg',kilo:'kg',gr:'gram',g:'gram',gram:'gram',pc:'pcs',pcs:'pcs',buah:'pcs',biji:'pcs',pck:'pack',pak:'pack',pack:'pack',btl:'botol',botol:'botol',ltr:'liter',lt:'liter',l:'liter',liter:'liter',dus:'dus',box:'dus',karton:'dus',krat:'krat',crate:'krat',tabung:'tabung',jrgn:'jerigen',jerigen:'jerigen',ppn:'papan',papa:'papan',papan:'papan',pch:'pouch',pouch:'pouch'};
+const SATUAN_STANDAR={kg:'kg',kilogram:'kg',kilo:'kg',gr:'gram',g:'gram',gram:'gram',pc:'pcs',pcs:'pcs',buah:'pcs',biji:'pcs',pck:'pack',pak:'pack',pack:'pack',btl:'botol',botol:'botol',ltr:'liter',lt:'liter',l:'liter',liter:'liter',dus:'dus',box:'box',karton:'karton',krat:'krat',crate:'krat',tabung:'tabung',jrgn:'jerigen',jerigen:'jerigen',ppn:'papan',papa:'papan',papan:'papan',pch:'pouch',pouch:'pouch'};
 function standarSatuan(v){
   const u=normalHargaTeks(v).replace(/[^\p{L}\p{N}]+/gu,'');
   return SATUAN_STANDAR[u]||u||'-';
@@ -2075,8 +2109,10 @@ function htmlHargaPasar(d){
   data.baris.forEach(x=>{
     const inv=d.baris.find(b=>normalHargaTeks(b.nama)===normalHargaTeks(x.nama)), hargaInv=inv?.b??null;
     if(!x.ada){ h+=`<tr><td>${esc(x.nama)}</td><td>—</td><td>—</td><td>${hargaInv==null?'—':rupiah(Math.round(hargaInv))}</td><td>—</td></tr>`; return; }
-    const sel=selisihHarga(hargaInv,x.nilai);
-    h+=`<tr><td><b>${esc(x.nama)}</b><div class="kecil">${esc(x.region)}${x.pasar?.length?` · ${esc(x.pasar.join(' & '))}`:''}</div></td><td>${rupiah(Math.round(x.nilai))}${x.pasar?.length>1?`<div class="kecil">rata-rata ${x.pasar.length} pasar</div>`:''}</td><td>${esc(tglIndo(x.tanggal))}</td><td>${hargaInv==null?'—':rupiah(Math.round(hargaInv))}</td><td class="${kelasSelisihHarga(hargaInv,x.nilai)}">${sel.nilai==null?'—':esc(teksSelisihHarga(hargaInv,x.nilai))}</td></tr>`;
+    const segar=statusKesegaranPasar(x.tanggal);
+    const layakBanding=umurHargaPasar(x.tanggal)<=3;
+    const sel=layakBanding?selisihHarga(hargaInv,x.nilai):{nilai:null};
+    h+=`<tr><td><b>${esc(x.nama)}</b><div class="kecil">${esc(x.region)}${x.pasar?.length?` · ${esc(x.pasar.join(' & '))}`:''}</div></td><td>${rupiah(Math.round(x.nilai))}${x.pasar?.length>1?`<div class="kecil">rata-rata ${x.pasar.length} pasar</div>`:''}</td><td>${esc(tglIndo(x.tanggal))}<div class="${segar.kelas}">${esc(segar.teks)}</div></td><td>${hargaInv==null?'—':rupiah(Math.round(hargaInv))}</td><td class="${layakBanding?kelasSelisihHarga(hargaInv,x.nilai):''}">${sel.nilai==null?'—':esc(teksSelisihHarga(hargaInv,x.nilai))}</td></tr>`;
   });
   h+='</tbody></table></div><div class="pasar-sumber">Citeureup memakai rata-rata Pasar Citeureup I dan Pasar Citeureup II dari DIRGA Kabupaten Bogor. Jatiwarna memakai rata-rata Kota Bekasi dan Cimanggis memakai rata-rata Kota Depok dari PIHPS Bank Indonesia. Data kota tidak diklaim sebagai harga persis kelurahan. ';
   const sumber=[...new Map(tersedia.map(x=>[x.url,{url:x.url,nama:x.source}])).values()];
@@ -2091,9 +2127,14 @@ async function muatHargaPasar(perbarui=true){
   try{
     const sejak=new Date(); sejak.setDate(sejak.getDate()-21);
     const tarikCache=async()=>{
-      const {data,error}=await sb.from('market_prices').select('price_date,dapur,region_name,region_level,source_name,source_url,market_name,commodity_key,commodity_name,unit,price,fetched_at').gte('price_date',sejak.toISOString().slice(0,10)).order('price_date',{ascending:false});
-      if(error) throw error;
-      hargaPasar=data||[]; cacheKunciPasarAcuan.clear(); cacheHargaPasarTanggal.clear();
+      const kolom='price_date,dapur,region_name,region_level,source_name,source_url,market_name,commodity_key,commodity_name,unit,price,fetched_at';
+      const [baru,citeureup]=await Promise.all([
+        sb.from('market_prices').select(kolom).gte('price_date',sejak.toISOString().slice(0,10)).order('price_date',{ascending:false}).limit(1000),
+        sb.from('market_prices').select(kolom).eq('dapur','SPPG CITEUREUP').order('price_date',{ascending:false}).limit(200)
+      ]);
+      if(baru.error||citeureup.error) throw baru.error||citeureup.error;
+      const unik=new Map(); [...(baru.data||[]),...(citeureup.data||[])].forEach(x=>unik.set([x.dapur,x.price_date,x.source_name,x.market_name,x.commodity_name].join('|'),x));
+      hargaPasar=[...unik.values()]; cacheKunciPasarAcuan.clear(); cacheHargaPasarTanggal.clear();
     };
     await tarikCache();
     renderAnalisisHarga(); perbaruiSemuaInfoHargaPasar();
@@ -2102,7 +2143,7 @@ async function muatHargaPasar(perbarui=true){
       const hasil=await sb.functions.invoke('sync-market-prices',{body:{}});
       if(hasil.error) pesan.push('Pembaruan gagal; menampilkan cache terakhir.');
       else{
-        if(hasil.data?.warnings?.length) pesan.push('Sebagian sumber belum tersedia.');
+        if(hasil.data?.warnings?.length) pesan.push('Sebagian sumber gagal diperbarui; periksa tanggal pada tiap harga.');
         await tarikCache();
       }
     }
@@ -2243,7 +2284,7 @@ function dataAnomali(inv){
   });
   poin.forEach(p=>{
     const key=kunciPasarAcuan(p.namaAsli); if(!key)return;
-    const pasar=hargaPasarPadaTanggal(p.dapur,key,p.tanggal); if(!pasar||pasar.unit!==p.unit||!pasar.nilai)return;
+    const pasar=hargaPasarPadaTanggal(p.dapur,key,p.tanggal); if(!pasar||pasar.selisihHari>3||pasar.unit!==p.unit||!pasar.nilai)return;
     const persen=Math.round((p.harga-pasar.nilai)/pasar.nilai*100); if(Math.abs(persen)<20)return;
     const lokasi=LABEL_DAPUR_PASAR[p.dapur]||p.dapur, namaSumber=pasar.pasar.length?pasar.pasar.join(' & '):pasar.source;
     hasil.push({...p,jenis:'pasar_setempat',acuan:pasar.nilai,persen,tanggalAcuan:pasar.tanggal,sumber:namaSumber,namaAcuan:pasar.nama,alasan:`${persen>0?'Lebih tinggi':'Lebih rendah'} dari pasar ${lokasi}${pasar.selisihHari?` (${pasar.selisihHari} hari sebelum invoice)`:''}`});
@@ -2363,8 +2404,6 @@ $('pilihRek').addEventListener('change', ()=>{
 ['bank','an','rek'].forEach(id=> $(id).addEventListener('input', ()=>{ $('pilihRek').value=''; }));
 
 function isiDatalistPelanggan(){
-  const set = [...new Set(db.invoices.map(x=>x.pelanggan).filter(Boolean))];
-  $('daftarPelanggan').innerHTML = set.map(p=>`<option value="${esc(p)}">`).join('');
   isiPilihanRekening();
   isiPilihanPenandatangan();
 }

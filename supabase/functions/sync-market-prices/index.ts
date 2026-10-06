@@ -179,7 +179,8 @@ async function fetchCiteureupMarket(market: typeof CITEUREUP_MARKETS[number], pr
     start_date: priceDate,
     end_date: priceDate,
   });
-  const payload = await fetchJson(`${BOGOR_API}?${query}`, 8_000);
+  // DIRGA kadang lambat dijangkau dari region Edge Supabase.
+  const payload = await fetchJson(`${BOGOR_API}?${query}`, 25_000);
   const result: MarketPrice[] = [];
   for (const item of payload?.data?.commodities ?? []) {
     const name = String(item.comodity_name ?? "").trim();
