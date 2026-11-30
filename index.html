@@ -1013,7 +1013,7 @@ function htmlAcuanPasarAutocomplete(teks){
   keys.forEach(key=>DAPUR_PASAR.forEach(dapur=>{
     const h=hargaPasarTerbaru(dapur,key); if(!h) return;
     const segar=statusKesegaranPasar(h.tanggal);
-    baris+=`<div class="acuan-pasar-baris"><span>${esc(LABEL_DAPUR_PASAR[dapur].split(' · ')[0])}${h.pasar?.length?` · ${esc(h.pasar.join(' & '))}`:''}</span><em>${esc(h.nama)}</em><strong>${rupiah(Math.round(h.nilai))}/${esc(h.unit)}</strong><small class="${segar.kelas}">${esc(tglIndo(h.tanggal))} · ${esc(segar.teks)}</small></div>`;
+    baris+=`<div class="acuan-pasar-baris"><span>${esc(labelLokasiPasar(dapur,h))}</span><em>${esc(h.nama)}</em><strong>${rupiah(Math.round(h.nilai))}/${esc(h.unit)}</strong><small class="${segar.kelas}">${esc(tglIndo(h.tanggal))} · ${esc(segar.teks)}</small></div>`;
   }));
   if(!baris) return hargaPasarMemuat?'<div class="saran-acuan-pasar"><b>Acuan harga pasar resmi</b><small>Sedang memuat data…</small></div>':'';
   return `<div class="saran-acuan-pasar"><b>Acuan harga pasar resmi · nama mengikuti sumber</b><div class="acuan-pasar-grid">${baris}</div><small>Hanya acuan komoditas umum; tidak menyamakan merek, kualitas, potongan, frozen, fillet, atau varian barang.</small></div>`;
@@ -1062,7 +1062,7 @@ function perbaruiInfoHargaPasar(input){
   if(hargaPasarMemuat&&!hargaPasar.length){ box.hidden=false; box.innerHTML=hint+'<b>Harga pasar resmi</b>Sedang mengambil data terbaru…'; return; }
   const data=DAPUR_PASAR.map(dapur=>({dapur,harga:hargaPasarTerbaru(dapur,key)}));
   if(!data.some(x=>x.harga)){ box.hidden=false; box.innerHTML=hint+'<b>Harga pasar resmi</b>Belum tersedia untuk barang ini.'; return; }
-  box.innerHTML=hint+`<b>Harga pasar resmi · nama mengikuti sumber</b><div class="pasar-grid">${data.map(x=>`<div class="pasar-lokasi"><span>${esc(LABEL_DAPUR_PASAR[x.dapur].split(' · ')[0])}${x.harga?.pasar?.length?` · ${esc(x.harga.pasar.join(' & '))}`:''}</span>${x.harga?`<em>${esc(x.harga.nama)}</em>`:''}<strong>${x.harga?rupiah(Math.round(x.harga.nilai)):'—'}${x.harga?`/${esc(x.harga.unit)}`:''}</strong>${x.harga?`<span class="${statusKesegaranPasar(x.harga.tanggal).kelas}">${esc(tglIndo(x.harga.tanggal))} · ${esc(statusKesegaranPasar(x.harga.tanggal).teks)}</span>`:''}</div>`).join('')}</div><div style="margin-top:4px;color:var(--abu)">Acuan wilayah; harga kedaluwarsa jangan dipakai untuk menetapkan harga invoice.</div>`;
+  box.innerHTML=hint+`<b>Harga pasar resmi · nama mengikuti sumber</b><div class="pasar-grid">${data.map(x=>`<div class="pasar-lokasi"><span>${esc(labelLokasiPasar(x.dapur,x.harga))}</span>${x.harga?`<em>${esc(x.harga.nama)}</em>`:''}<strong>${x.harga?rupiah(Math.round(x.harga.nilai)):'—'}${x.harga?`/${esc(x.harga.unit)}`:''}</strong>${x.harga?`<span class="${statusKesegaranPasar(x.harga.tanggal).kelas}">${esc(tglIndo(x.harga.tanggal))} · ${esc(statusKesegaranPasar(x.harga.tanggal).teks)}</span>`:''}</div>`).join('')}</div><div style="margin-top:4px;color:var(--abu)">Acuan wilayah; harga kedaluwarsa jangan dipakai untuk menetapkan harga invoice.</div>`;
   box.hidden=false;
 }
 function perbaruiSemuaInfoHargaPasar(){
@@ -2041,6 +2041,22 @@ const LABEL_DAPUR_PASAR={
   'SPPG CIMANGGIS':'Cimanggis · Kota Depok'
 };
 let hargaPasar=[], hargaPasarMemuat=false, hargaPasarPesan='Harga pasar belum dimuat.';
+/* Nama dapur + pasar (DIRGA) atau wilayah acuan (PIHPS) yang benar-benar dipakai. */
+function labelLokasiPasar(dapur,h){
+  const dasar=LABEL_DAPUR_PASAR[dapur].split(' · ')[0];
+  if(h?.pasar?.length) return dasar+' · '+h.pasar.join(' & ');
+  const wilayah=String(h?.region||'').split(' (')[0].trim();
+  return wilayah ? dasar+' · '+wilayah : dasar;
+}
+/* Peringatan per dapur bila harga acuan terbarunya lebih dari 3 hari. */
+function peringatanKesegaranDapur(){
+  return DAPUR_PASAR.map(dapur=>{
+    const tgl=hargaPasar.filter(x=>x.dapur===dapur).reduce((m,x)=>x.price_date>m?x.price_date:m,'');
+    if(!tgl) return `⚠ ${LABEL_DAPUR_PASAR[dapur].split(' · ')[0]}: belum ada harga acuan.`;
+    const umur=umurHargaPasar(tgl);
+    return umur>3 ? `⚠ ${LABEL_DAPUR_PASAR[dapur].split(' · ')[0]}: harga acuan terakhir ${tglIndo(tgl)} (${umur} hari lalu).` : '';
+  }).filter(Boolean);
+}
 const cacheKunciPasarAcuan=new Map(), cacheHargaPasarTanggal=new Map();
 function rataHarga(poin){ return poin.length?poin.reduce((s,x)=>s+x.harga,0)/poin.length:null; }
 function dataPeriodeHarga(item,mulai,selesai){
@@ -2179,7 +2195,7 @@ function htmlHargaPasar(d){
     const sel=layakBanding?selisihHarga(hargaInv,x.nilai):{nilai:null};
     h+=`<tr><td><b>${esc(x.nama)}</b><div class="kecil">${esc(x.region)}${x.pasar?.length?` · ${esc(x.pasar.join(' & '))}`:''}</div></td><td>${rupiah(Math.round(x.nilai))}${x.pasar?.length>1?`<div class="kecil">rata-rata ${x.pasar.length} pasar</div>`:''}</td><td>${esc(tglIndo(x.tanggal))}<div class="${segar.kelas}">${esc(segar.teks)}</div></td><td>${hargaInv==null?'—':rupiah(Math.round(hargaInv))}</td><td class="${layakBanding?kelasSelisihHarga(hargaInv,x.nilai):''}">${sel.nilai==null?'—':esc(teksSelisihHarga(hargaInv,x.nilai))}</td></tr>`;
   });
-  h+='</tbody></table></div><div class="pasar-sumber">Citeureup memakai rata-rata Pasar Citeureup I dan Pasar Citeureup II dari DIRGA Kabupaten Bogor. Jatiwarna memakai rata-rata Kota Bekasi dan Cimanggis memakai rata-rata Kota Depok dari PIHPS Bank Indonesia. Data kota tidak diklaim sebagai harga persis kelurahan. ';
+  h+='</tbody></table></div><div class="pasar-sumber">Citeureup memakai rata-rata Pasar Citeureup I dan Pasar Citeureup II dari DIRGA Kabupaten Bogor; bila DIRGA belum tersedia, dipakai Kota Bogor dari PIHPS Bank Indonesia sebagai wilayah terdekat. Jatiwarna memakai rata-rata Kota Bekasi dan Cimanggis memakai rata-rata Kota Depok dari PIHPS Bank Indonesia. Data kota tidak diklaim sebagai harga persis kelurahan. ';
   const sumber=[...new Map(tersedia.map(x=>[x.url,{url:x.url,nama:x.source}])).values()];
   h+=sumber.map(x=>`<a href="${esc(x.url)}" target="_blank" rel="noopener noreferrer">${esc(x.nama)}</a>`).join(' · ')+'</div></div>';
   return h;
@@ -2208,11 +2224,14 @@ async function muatHargaPasar(perbarui=true){
       const hasil=await sb.functions.invoke('sync-market-prices',{body:{}});
       if(hasil.error) pesan.push('Pembaruan gagal; menampilkan cache terakhir.');
       else{
-        if(hasil.data?.warnings?.length) pesan.push('Sebagian sumber gagal diperbarui; periksa tanggal pada tiap harga.');
+        const peringatan=hasil.data?.warnings||[];
+        if(peringatan.some(w=>/DIRGA/i.test(w))) pesan.push('DIRGA (Pasar Citeureup) tidak terjangkau dari server; Citeureup sementara memakai acuan Kota Bogor dari PIHPS BI.');
+        if(peringatan.some(w=>!/DIRGA/i.test(w))) pesan.push('Sebagian sumber BI gagal diperbarui; periksa tanggal pada tiap harga.');
         await tarikCache();
       }
     }
     pesan.push(hargaPasar.length?`${hargaPasar.length} referensi harga resmi termuat.`:'Belum ada harga pasar resmi tersimpan.');
+    pesan.push(...peringatanKesegaranDapur());
   }catch(e){ pesan.push(e.message||'Harga pasar gagal dimuat.'); }
   hargaPasarMemuat=false; hargaPasarPesan=pesan.join(' '); renderAnalisisHarga(); perbaruiSemuaInfoHargaPasar();
   if($('dlgDashboard')?.open) renderDashboard();

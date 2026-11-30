@@ -17,7 +17,13 @@ Sistem invoice Koperasi Mitra Sanur untuk dapur SPPG Citeureup, Jatiwarna, dan C
   - Edge Function `sync-market-prices` (`supabase/functions/sync-market-prices`):
     DIRGA Kabupaten Bogor untuk Pasar Citeureup I dan II, serta PIHPS Bank Indonesia
     untuk Kota Bekasi (acuan Jatiwarna) dan Kota Depok (acuan Cimanggis).
-    Dipicu dari aplikasi oleh staf yang login; tidak ada cron.
+    Untuk Citeureup ada cadangan Kota Bogor (PIHPS BI) karena DIRGA tidak menjawab dari
+    server Supabase di luar Indonesia sejak Oktober 2026; aplikasi mendahulukan DIRGA bila
+    tersedia pada tanggal yang sama.
+  - Sinkronisasi berjalan saat staf membuka menu harga dan terjadwal lewat pg_cron
+    `sinkron-harga-pasar` pukul 07.15, 12.15, dan 17.15 WIB. Fungsi di-deploy dengan
+    `verify_jwt = false` dan memeriksa sendiri: staf harus lolos `cek_akses_invoice`,
+    jadwal harus membawa `x-cron-secret` yang cocok dengan Vault `market_sync_cron_secret`.
 
 ## Aturan yang wajib dijaga
 

@@ -4,6 +4,7 @@ import { createClient } from "jsr:@supabase/supabase-js@2";
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+  // x-cron-secret hanya dikirim pg_cron dari database, tidak dari browser.
   "Access-Control-Allow-Methods": "POST, OPTIONS",
 };
 
@@ -179,8 +180,10 @@ async function fetchCiteureupMarket(market: typeof CITEUREUP_MARKETS[number], pr
     start_date: priceDate,
     end_date: priceDate,
   });
-  // DIRGA kadang lambat dijangkau dari region Edge Supabase.
-  const payload = await fetchJson(`${BOGOR_API}?${query}`, 25_000);
+  // DIRGA sejak Oktober 2026 tidak menjawab dari region Edge Supabase (di luar
+  // Indonesia), padahal normal dari jaringan Indonesia. Batasi waktu tunggu agar
+  // staf tidak menunggu lama; acuan cadangan Kota Bogor (PIHPS BI) tetap diambil.
+  const payload = await fetchJson(`${BOGOR_API}?${query}`, 8_000);
   const result: MarketPrice[] = [];
   for (const item of payload?.data?.commodities ?? []) {
     const name = String(item.comodity_name ?? "").trim();
@@ -216,6 +219,15 @@ async function fetchBogorPrices(today: string, fetchedAt: string) {
   throw new Error("Harga Pasar Citeureup I dan II belum tersedia dalam 8 hari terakhir");
 }
 
+// Mode jadwal: pg_cron mengirim header x-cron-secret. Rahasia disimpan di Vault
+// dan dicocokkan lewat RPC yang hanya bisa dipanggil service role.
+async function cronSah(supabaseUrl: string, serviceRoleKey: string, rahasia: string) {
+  if (rahasia.length < 32) return false;
+  const admin = createClient(supabaseUrl, serviceRoleKey, { auth: { persistSession: false } });
+  const { data, error } = await admin.rpc("cek_rahasia_sinkron_harga", { p_rahasia: rahasia });
+  return !error && data === true;
+}
+
 Deno.serve(async (request: Request) => {
   if (request.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
   if (request.method !== "POST") return json({ error: "Metode tidak diizinkan" }, 405);
@@ -224,16 +236,25 @@ Deno.serve(async (request: Request) => {
   const anonKey = Deno.env.get("SUPABASE_ANON_KEY") ?? "";
   const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
   const authorization = request.headers.get("Authorization") ?? "";
-  if (!supabaseUrl || !anonKey || !serviceRoleKey || !authorization) {
-    return json({ error: "Konfigurasi otorisasi tidak lengkap" }, 401);
+  const cronSecret = request.headers.get("x-cron-secret") ?? "";
+  if (!supabaseUrl || !anonKey || !serviceRoleKey) {
+    return json({ error: "Konfigurasi server tidak lengkap" }, 500);
   }
 
-  const userClient = createClient(supabaseUrl, anonKey, {
-    global: { headers: { Authorization: authorization } },
-    auth: { persistSession: false },
-  });
-  const { data: allowed, error: accessError } = await userClient.rpc("cek_akses_invoice");
-  if (accessError || allowed !== true) return json({ error: "Akses staf ditolak" }, 403);
+  if (cronSecret) {
+    if (!(await cronSah(supabaseUrl, serviceRoleKey, cronSecret))) {
+      return json({ error: "Jadwal tidak sah" }, 403);
+    }
+  } else {
+    // Mode staf: wajib login sebagai staf invoice (dicek di database).
+    if (!/^Bearer\s+\S+/i.test(authorization)) return json({ error: "Login diperlukan" }, 401);
+    const userClient = createClient(supabaseUrl, anonKey, {
+      global: { headers: { Authorization: authorization } },
+      auth: { persistSession: false },
+    });
+    const { data: allowed, error: accessError } = await userClient.rpc("cek_akses_invoice");
+    if (accessError || allowed !== true) return json({ error: "Akses staf ditolak" }, 403);
+  }
 
   const fetchedAt = new Date().toISOString();
   const today = jakartaDate();
@@ -253,11 +274,21 @@ Deno.serve(async (request: Request) => {
       today,
       fetchedAt,
     ),
+    // Cadangan Citeureup: PIHPS tidak memuat Kabupaten Bogor, jadi dipakai Kota
+    // Bogor sebagai wilayah terdekat. Bila DIRGA tersedia pada tanggal yang sama,
+    // aplikasi mendahulukan harga per pasar dari DIRGA.
+    fetchBiPrices(
+      "SPPG CITEUREUP",
+      "Kota Bogor (acuan terdekat Citeureup)",
+      31,
+      today,
+      fetchedAt,
+    ),
   ]);
 
   const rows = jobs.flatMap((job) => job.status === "fulfilled" ? job.value : []);
   const warnings = jobs.flatMap((job, index) => job.status === "rejected"
-    ? [`${["Kabupaten Bogor", "Kota Bekasi", "Kota Depok"][index]}: ${job.reason?.message ?? job.reason}`]
+    ? [`${["DIRGA Pasar Citeureup", "Kota Bekasi", "Kota Depok", "Kota Bogor"][index]}: ${job.reason?.message ?? job.reason}`]
     : []);
   if (warnings.length) console.warn("Sinkronisasi harga parsial", warnings);
   if (!rows.length) return json({ error: "Semua sumber harga gagal diambil", warnings }, 502);
@@ -268,5 +299,5 @@ Deno.serve(async (request: Request) => {
   });
   if (upsertError) return json({ error: upsertError.message, warnings }, 500);
 
-  return json({ ok: true, date: today, saved: rows.length, warnings });
+  return json({ ok: true, mode: cronSecret ? "cron" : "staf", date: today, saved: rows.length, warnings });
 });
