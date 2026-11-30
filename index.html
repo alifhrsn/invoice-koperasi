@@ -177,6 +177,9 @@ dialog::backdrop{background:rgba(10,18,40,.55)}
 .item-riwayat .info{flex:1;min-width:180px}
 .item-riwayat .info b{font-size:13.5px}
 .item-riwayat .info span{display:block;font-size:12px;color:var(--abu)}
+.riwayat-filter{display:flex;gap:6px;flex-wrap:wrap;padding:8px 16px 0}
+.riwayat-filter .btn.aktif{background:var(--navy);color:#fff;border-color:var(--navy)}
+.badge-lama{background:#FDE2E0;color:#9B2C22}
 .item-riwayat .nom{font-family:var(--font-mono);font-weight:600;color:var(--navy)}
 .kosong{text-align:center;color:var(--abu);padding:24px 0;font-size:13px}
 
@@ -540,6 +543,11 @@ dialog::backdrop{background:rgba(10,18,40,.55)}
   <div class="dlg-kepala">
     <b>Riwayat Invoice</b>
     <button class="btn btn-putih" id="btnTutupRiwayat">Tutup</button>
+  </div>
+  <div class="riwayat-filter" id="filterRiwayat" role="group" aria-label="Saring riwayat">
+    <button class="btn btn-putih aktif" data-filter-riwayat="semua">Semua</button>
+    <button class="btn btn-putih" data-filter-riwayat="draft">Draft</button>
+    <button class="btn btn-putih" data-filter-riwayat="issued">Diterbitkan</button>
   </div>
   <div class="dlg-isi" id="isiRiwayat"></div>
 </dialog>
@@ -1317,10 +1325,15 @@ function muatSkrip(src){
     document.head.appendChild(s);
   });
 }
+async function muatSkripCadangan(lokal, cdn){
+  try{ await muatSkrip(lokal); }
+  catch(e){ await muatSkrip(cdn); }
+}
 async function siapkanPdfLibs(){
   if(_pdfLibs) return _pdfLibs;
-  if(!window.jspdf) await muatSkrip('https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js');
-  if(!window.html2canvas) await muatSkrip('https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js');
+  // Utamakan salinan lokal (vendor/) agar tidak bergantung pada CDN; CDN hanya cadangan.
+  if(!window.jspdf) await muatSkripCadangan('vendor/jspdf-2.5.1.umd.min.js','https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js');
+  if(!window.html2canvas) await muatSkripCadangan('vendor/html2canvas-1.4.1.min.js','https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js');
   _pdfLibs = { jsPDF: window.jspdf.jsPDF, html2canvas: window.html2canvas };
   return _pdfLibs;
 }
@@ -1563,18 +1576,33 @@ async function terbitkanInvoice(diam){
 }
 $('btnTerbitkan').addEventListener('click', ()=>terbitkanInvoice(false));
 
+let filterRiwayatAktif='semua';
+const BATAS_DRAFT_LAMA_HARI=7;
+function umurHari(iso){ const t=Date.parse(iso||''); return isNaN(t)?0:Math.floor((Date.now()-t)/86400000); }
 function renderRiwayat(){
   const wadah = $('isiRiwayat');
+  const jml={semua:db.invoices.length, draft:0, issued:0};
+  db.invoices.forEach(inv=>{ jml[statusAlur(inv)==='draft'?'draft':'issued']++; });
+  document.querySelectorAll('[data-filter-riwayat]').forEach(b=>{
+    const k=b.dataset.filterRiwayat;
+    b.textContent={semua:'Semua',draft:'Draft',issued:'Diterbitkan'}[k]+' ('+jml[k]+')';
+    b.classList.toggle('aktif', k===filterRiwayatAktif);
+  });
   if(db.invoices.length===0){ wadah.innerHTML='<div class="kosong">Belum ada invoice tersimpan.</div>'; return; }
+  const daftar=db.invoices.filter(inv=>filterRiwayatAktif==='semua'||statusAlur(inv)===filterRiwayatAktif);
+  if(daftar.length===0){ wadah.innerHTML='<div class="kosong">Tidak ada invoice pada saringan ini.</div>'; return; }
   wadah.innerHTML='';
-  db.invoices.forEach(inv=>{
+  daftar.forEach(inv=>{
     const el=document.createElement('div');
     el.className='item-riwayat';
     const alur=statusAlur(inv), draft=alur==='draft';
     const st = inv.status||'Belum';
     const warna = st==='Lunas'?'#1a7f3c':(st==='Sebagian'?'#b8860b':'#c0392b');
     const emo = st==='Lunas'?'🟢':(st==='Sebagian'?'🟡':'🔴');
-    el.innerHTML=`<div class="info"><b class="nom">${draft?'DRAFT':esc(inv.no)}</b> <span class="badge-alur ${draft?'badge-draft':'badge-issued'}">${draft?'Draft':'Diterbitkan'}</span>
+    const sumberRev=draft&&inv.revision_of ? db.invoices.find(x=>x.id===inv.revision_of) : null;
+    const umur=draft ? umurHari(inv.diubah||inv.dibuat) : 0;
+    const lama=draft && umur>=BATAS_DRAFT_LAMA_HARI;
+    el.innerHTML=`<div class="info"><b class="nom">${draft?(sumberRev?'DRAFT REVISI '+esc(sumberRev.no||''):'DRAFT'):esc(inv.no)}</b> <span class="badge-alur ${draft?'badge-draft':'badge-issued'}">${draft?'Draft':'Diterbitkan'}</span>${lama?` <span class="badge-alur badge-lama" title="Draft tidak diubah selama ${umur} hari">${umur} hari tak diubah</span>`:''}
       <span>${tglIndo(inv.tanggal)} · ${esc(inv.pelanggan||'-')} · ${inv.items.length} barang</span>
       <span style="font-weight:700;color:var(--tinta)">${rupiah(inv.total)} &nbsp; <span style="color:${warna};font-weight:700">${emo} ${st}</span></span></div>
       ${draft?'':`<select data-status="${inv.id}" title="Status bayar (internal, tidak tampil di invoice)" style="max-width:120px">
@@ -1624,6 +1652,10 @@ $('isiRiwayat').addEventListener('click', async e=>{
   }
 });
 $('btnRiwayat').addEventListener('click', ()=>{ renderRiwayat(); $('dlgRiwayat').showModal(); });
+$('filterRiwayat').addEventListener('click', e=>{
+  const b=e.target.closest('[data-filter-riwayat]'); if(!b) return;
+  filterRiwayatAktif=b.dataset.filterRiwayat; renderRiwayat();
+});
 $('btnTutupRiwayat').addEventListener('click', ()=>$('dlgRiwayat').close());
 
 const LABEL_AKTIVITAS={draft_created:'Draft dibuat',draft_updated:'Draft diperbarui',issued:'Invoice diterbitkan',revised:'Invoice direvisi',payment_status_changed:'Status pembayaran diubah',deleted:'Invoice dihapus',role_changed:'Peran staf diubah'};
@@ -2491,232 +2523,7 @@ $('fileImpor').addEventListener('change', e=>{
 });
 
 /* ================== SUPABASE (ONLINE REALTIME) ================== */
-const SB_SQL = `-- Jalankan sekali di Supabase: SQL Editor -> New query -> Run
-create table if not exists public.invoices (
-  id text primary key,
-  no text,
-  tanggal date,
-  pelanggan text,
-  total bigint,
-  data jsonb not null,
-  diubah timestamptz default now()
-);
-create table if not exists public.pengaturan (
-  id int primary key,
-  data jsonb not null
-);
-create table if not exists public.invoice_deletions (
-  id text primary key,
-  pelanggan text,
-  dihapus timestamptz not null default now()
-);
-alter table public.invoices enable row level security;
-alter table public.pengaturan enable row level security;
-alter table public.invoice_deletions enable row level security;
-create schema if not exists private;
-create or replace function private.prevent_deleted_invoice_restore()
-returns trigger language plpgsql security definer set search_path = '' as $$
-begin
-  if exists (select 1 from public.invoice_deletions d where d.id = new.id) then
-    raise exception 'Invoice yang telah dihapus tidak boleh dipulihkan' using errcode = '23505';
-  end if;
-  return new;
-end;
-$$;
-revoke all on function private.prevent_deleted_invoice_restore() from public, anon, authenticated;
-drop trigger if exists prevent_deleted_invoice_restore on public.invoices;
-create trigger prevent_deleted_invoice_restore before insert or update on public.invoices
-  for each row execute function private.prevent_deleted_invoice_restore();
-create schema if not exists private;
-revoke all on schema private from public, anon;
-grant usage on schema private to authenticated;
-create table if not exists private.staff_emails (
-  email text primary key,
-  dibuat timestamptz not null default now(),
-  constraint staff_email_lowercase check (email = lower(email)),
-  constraint staff_email_format check (position('@' in email) > 1)
-);
-revoke all on private.staff_emails from public, anon, authenticated;
-insert into private.staff_emails(email) values
-  ('ajeng@staff.invoice-koperasi.id'),
-  ('nana@staff.invoice-koperasi.id'),
-  ('may@staff.invoice-koperasi.id'),
-  ('laznas@staff.invoice-koperasi.id')
-on conflict (email) do nothing;
-create or replace function private.enforce_invoice_staff_signup()
-returns trigger language plpgsql security definer set search_path = '' as $$
-begin
-  if new.email is null or not exists (
-    select 1 from private.staff_emails s where s.email = lower(new.email)
-  ) then
-    raise exception 'Pendaftaran akun tidak diizinkan' using errcode = '42501';
-  end if;
-  return new;
-end;
-$$;
-revoke all on function private.enforce_invoice_staff_signup() from public, anon, authenticated;
-drop trigger if exists enforce_invoice_staff_signup on auth.users;
-create trigger enforce_invoice_staff_signup before insert on auth.users
-  for each row execute function private.enforce_invoice_staff_signup();
-create or replace function private.is_invoice_staff()
-returns boolean language sql stable security definer set search_path = '' as $$
-  select (select auth.uid()) is not null and exists (
-    select 1 from private.staff_emails s
-    where s.email = lower(coalesce((select auth.jwt())->>'email',''))
-  );
-$$;
-revoke all on function private.is_invoice_staff() from public, anon;
-grant execute on function private.is_invoice_staff() to authenticated;
-create or replace function public.cek_akses_invoice()
-returns boolean language sql stable security invoker set search_path = '' as $$
-  select private.is_invoice_staff();
-$$;
-revoke all on function public.cek_akses_invoice() from public, anon, authenticated;
-grant execute on function public.cek_akses_invoice() to authenticated;
-drop policy if exists "anon semua invoices" on public.invoices;
-drop policy if exists "anon semua pengaturan" on public.pengaturan;
-drop policy if exists "staf semua invoices" on public.invoices;
-drop policy if exists "staf semua pengaturan" on public.pengaturan;
-drop policy if exists "staf semua penghapusan" on public.invoice_deletions;
-create policy "staf semua invoices" on public.invoices for all to authenticated
-  using ((select private.is_invoice_staff()))
-  with check ((select private.is_invoice_staff()));
-create policy "staf semua pengaturan" on public.pengaturan for all to authenticated
-  using ((select private.is_invoice_staff()))
-  with check ((select private.is_invoice_staff()));
-create policy "staf semua penghapusan" on public.invoice_deletions for all to authenticated
-  using ((select private.is_invoice_staff()))
-  with check ((select private.is_invoice_staff()));
-revoke all on public.invoices, public.pengaturan, public.invoice_deletions from anon;
-revoke all on public.invoices, public.pengaturan, public.invoice_deletions from authenticated;
-grant select, insert, update, delete on public.invoices to authenticated;
-grant select, insert, update on public.pengaturan to authenticated;
-grant select, insert, update, delete on public.invoice_deletions to authenticated;
-do $$ begin
-  alter publication supabase_realtime add table public.invoices;
-exception when duplicate_object then null; when others then null; end $$;
-do $$ begin
-  alter publication supabase_realtime add table public.invoice_deletions;
-exception when duplicate_object then null; when others then null; end $$;
-
--- ANTI-DUPLIKAT NOMOR (penting untuk banyak staff):
--- 1) larang dua invoice bernomor sama di database.
---    Bila saat ini masih ada nomor kembar, pembuatan index dilewati dengan
---    peringatan (rapikan dulu duplikatnya lalu jalankan ulang script ini).
-do $$ begin
-  create unique index if not exists invoices_no_unik on public.invoices (no);
-exception when unique_violation or duplicate_table then
-  raise notice 'Index unik dilewati: masih ada NOMOR DUPLIKAT. Rapikan dulu lalu jalankan ulang.';
-when others then
-  raise notice 'Index unik dilewati: %', sqlerrm;
-end $$;
-
--- 2) tabel penghitung nomor per bulan (mis. prefix 'INV/KMS/2026/07')
-create table if not exists public.nomor_counter (
-  prefix text primary key,
-  terakhir int not null default 0
-);
-alter table public.nomor_counter enable row level security;
-drop policy if exists "anon semua counter" on public.nomor_counter;
-revoke all on public.nomor_counter from anon, authenticated;
-
--- 3) fungsi atomik: ambil nomor berikutnya (aman walau banyak staff bersamaan)
-create or replace function public.ambil_nomor(p_prefix text)
-returns int language plpgsql security definer set search_path = '' as $$
-declare n int;
-begin
-  if not (select private.is_invoice_staff()) then
-    raise exception 'Akses ditolak' using errcode = '42501';
-  end if;
-  if p_prefix !~ '^INV/KMS/[0-9]{4}/(0[1-9]|1[0-2])$' then
-    raise exception 'Prefix invoice tidak valid' using errcode = '22023';
-  end if;
-  insert into public.nomor_counter (prefix, terakhir) values (p_prefix, 1)
-  on conflict (prefix) do update set terakhir = public.nomor_counter.terakhir + 1
-  returning terakhir into n;
-  return n;
-end; $$;
-revoke all on function public.ambil_nomor(text) from public, anon, authenticated;
-grant execute on function public.ambil_nomor(text) to authenticated;
-
-create or replace function public.buat_invoice_baru(p_invoice jsonb)
-returns jsonb
-language plpgsql
-security definer
-set search_path = ''
-as $$
-declare
-  v_id text;
-  v_tanggal date;
-  v_prefix text;
-  v_nomor text;
-  v_data jsonb;
-  v_existing jsonb;
-  v_urut int;
-  v_attempt int;
-begin
-  if not (select private.is_invoice_staff()) then
-    raise exception 'Akses ditolak' using errcode = '42501';
-  end if;
-  if jsonb_typeof(p_invoice) <> 'object' then
-    raise exception 'Data invoice tidak valid' using errcode = '22023';
-  end if;
-  v_id := nullif(trim(p_invoice->>'id'), '');
-  if v_id is null then
-    raise exception 'ID invoice wajib diisi' using errcode = '22023';
-  end if;
-  if exists (select 1 from public.invoice_deletions d where d.id=v_id) then
-    raise exception 'Invoice ini sudah dihapus' using errcode = '23505';
-  end if;
-  v_tanggal := nullif(p_invoice->>'tanggal','')::date;
-  if v_tanggal is null then
-    raise exception 'Tanggal invoice wajib diisi' using errcode = '22023';
-  end if;
-  v_prefix := 'INV/KMS/' || to_char(v_tanggal,'YYYY/MM');
-
-  for v_attempt in 1..100 loop
-    insert into public.nomor_counter(prefix,terakhir)
-    values(v_prefix,1)
-    on conflict(prefix) do update
-      set terakhir=public.nomor_counter.terakhir+1
-    returning terakhir into v_urut;
-
-    v_nomor := v_prefix || '/' || lpad(v_urut::text,3,'0');
-    v_data := jsonb_set(p_invoice,'{no}',to_jsonb(v_nomor),true);
-    v_data := jsonb_set(v_data,'{diubah}',to_jsonb(now()),true);
-
-    begin
-      insert into public.invoices(id,no,tanggal,pelanggan,total,data,diubah)
-      values(
-        v_id,
-        v_nomor,
-        v_tanggal,
-        coalesce(v_data->>'pelanggan',''),
-        coalesce(nullif(v_data->>'total','')::bigint,0),
-        v_data,
-        (v_data->>'diubah')::timestamptz
-      );
-      return v_data;
-    exception when unique_violation then
-      select i.data into v_existing from public.invoices i where i.id=v_id;
-      if found then return v_existing; end if;
-    end;
-  end loop;
-
-  raise exception 'Nomor invoice tidak dapat dialokasikan' using errcode = '40001';
-end;
-$$;
-revoke all on function public.buat_invoice_baru(jsonb) from public, anon, authenticated;
-grant execute on function public.buat_invoice_baru(jsonb) to authenticated;
-
--- 4) samakan counter dengan invoice yang sudah ada (jalankan sekali agar tidak mundur)
-insert into public.nomor_counter (prefix, terakhir)
-select substring(no from 1 for 15) as prefix, max(
-         coalesce(nullif(regexp_replace(no, '.*/(\\\\d+)$', '\\\\1'), no),'0')::int)
-from public.invoices where no ~ '^INV/KMS/\\\\d{4}/\\\\d{2}/\\\\d+$'
-group by substring(no from 1 for 15)
-on conflict (prefix) do update set terakhir = greatest(public.nomor_counter.terakhir, excluded.terakhir);`;
-const SB_SQL_AMAN = `-- Database proyek ini sudah dikonfigurasi dan dimigrasikan.\n-- Sumber skema lengkap: supabase-security.sql di repositori GitHub.\n-- Jangan menjalankan potongan SQL lama karena dapat melemahkan kebijakan akses.`;
+const SB_SQL_AMAN = `-- Database proyek ini sudah dikonfigurasi dan dimigrasikan.\n-- Sumber skema lengkap: folder supabase/migrations di repositori GitHub.\n-- Jangan menjalankan potongan SQL lama karena dapat melemahkan kebijakan akses.`;
 $('sbSql').value = SB_SQL_AMAN;
 $('btnSalinSql').addEventListener('click', async ()=>{
   try{ await navigator.clipboard.writeText(SB_SQL_AMAN); $('btnSalinSql').textContent='Tersalin ✓'; }
