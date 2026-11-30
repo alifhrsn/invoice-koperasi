@@ -157,6 +157,9 @@ table.tabel-input input{padding:7px 8px;font-size:13px}
 .pdf .ttd .ruang .ttd-fg{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);
   height:12mm;z-index:1;pointer-events:none}
 
+.ttd-info{margin:4px 0 2px;color:var(--hijau)}
+.ttd-info.peringatan{color:var(--merah);font-weight:600}
+
 /* --- Mode Dot Matrix --- */
 .lembar.dot{padding:5mm 7mm;background:#FDFDF8;text-align:center}
 .lembar.dot .logo-dot{height:17mm;filter:grayscale(1) contrast(1.35);margin-bottom:1mm}
@@ -425,10 +428,11 @@ dialog::backdrop{background:rgba(10,18,40,.55)}
       <div class="baris">
         <div>
           <label for="ttdNama">Nama (Hormat kami)</label>
-          <input id="ttdNama" type="text" list="dlTtd" placeholder="kosongkan bila tanda tangan manual">
+          <input id="ttdNama" name="penanda-tangan-invoice" type="text" list="dlTtd" autocomplete="off" placeholder="kosongkan bila tanda tangan manual">
           <datalist id="dlTtd"></datalist>
         </div>
       </div>
+      <div class="kecil ttd-info" id="ttdInfo" role="status" aria-live="polite"></div>
       <div class="kecil">Bila diisi, nama tercetak di bawah "Hormat kami". Bila kosong, hanya garis tanda tangan. Nama yang dipakai tersimpan sebagai pilihan berikutnya.</div>
     </div>
 
@@ -1193,17 +1197,42 @@ function renderPdf(tot){
     &nbsp;No. Rek: ${r?('<b style="font-size:10pt;letter-spacing:.06em">'+esc(r)+'</b>'):'<span class="isi-nanti">................................</span>'}`;
   $('pCatatan').textContent = $('catatan').value.trim() ? 'Catatan: '+$('catatan').value.trim() : '';
   const nmTtd = $('ttdNama').value.trim();
+  aturInfoTtd(nmTtd);
   $('pTtdNama').textContent = nmTtd ? '( '+nmTtd+' )' : '(.......................)';
   // tanda tangan & cap otomatis khusus Admin (cap di belakang, ttd di depan)
   const ruang = $('pRuangTtd');
   if(ruang){
-    if(nmTtd.toLowerCase()==='admin'){
+    if(ttdOtomatis(nmTtd)){
       ruang.innerHTML = `<img class="cap-bg" src="${CAP_KOPERASI}" alt="">`+
                         `<img class="ttd-fg" src="${TTD_ADMIN}" alt="">`;
     }else{
       ruang.innerHTML = '';
     }
   }
+}
+
+/* Tanda tangan & cap otomatis hanya untuk penanda tangan "Admin". */
+function ttdOtomatis(nama){ return String(nama||'').trim().toLowerCase()==='admin'; }
+function aturInfoTtd(nama){
+  const el=$('ttdInfo'); if(!el) return;
+  if(ttdOtomatis(nama)){ el.textContent='✓ Tanda tangan & cap koperasi otomatis dibubuhkan.'; el.classList.remove('peringatan'); }
+  else{ el.textContent='⚠ Tanpa tanda tangan & cap. Tanda tangan & cap otomatis hanya untuk penanda tangan "Admin".'; el.classList.add('peringatan'); }
+}
+/* Minta konfirmasi bila invoice akan diterbitkan tanpa tanda tangan & cap,
+   terutama bila revisi mengganti penanda tangan invoice asal. */
+function konfirmasiTtdSebelumTerbit(inv){
+  if(ttdOtomatis(inv.ttdNama)) return true;
+  const sumber=inv.revision_of ? db.invoices.find(x=>x.id===inv.revision_of) : null;
+  const nama=(inv.ttdNama||'').trim();
+  let pesan;
+  if(sumber && ttdOtomatis(sumber.ttdNama)){
+    pesan='Penanda tangan berubah dari "'+(sumber.ttdNama||'Admin')+'" menjadi '+(nama?'"'+nama+'"':'kosong')+
+      '.\nRevisi ini akan diterbitkan TANPA tanda tangan & cap koperasi.\n\nLanjutkan?';
+  }else{
+    pesan='Penanda tangan: '+(nama?'"'+nama+'"':'(kosong)')+
+      '.\nInvoice akan diterbitkan TANPA tanda tangan & cap koperasi (hanya "Admin" yang otomatis).\n\nLanjutkan?';
+  }
+  return confirm(pesan);
 }
 
 /* --- teks dot matrix, lebar tetap 78 kolom --- */
@@ -1546,6 +1575,10 @@ async function terbitkanInvoice(diam){
   const idDraft=inv.id;
   const idSumberRevisi=inv.revision_of||null;
   if(inv.items.length===0){ if(!diam) info('Belum ada barang.','var(--merah)'); return null; }
+  if(!konfirmasiTtdSebelumTerbit(inv)){
+    info('Dibatalkan. Isi penanda tangan "Admin" agar tanda tangan & cap tercetak.','var(--merah)');
+    $('ttdNama').focus(); return null;
+  }
   if(!sb){ if(!diam) info('Harus online untuk menerbitkan dan memperoleh nomor resmi.','var(--merah)'); return null; }
   const tombol=$('btnTerbitkan');
   tombol.disabled=true; tombol.textContent='Menerbitkan…';
