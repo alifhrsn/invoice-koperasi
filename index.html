@@ -193,6 +193,13 @@ dialog::backdrop{background:rgba(10,18,40,.55)}
 .kontrol-tab .btn.aktif{background:var(--navy);color:#fff;border-color:var(--navy)}
 .kontrol-table{width:100%;border-collapse:collapse;font-size:12.5px}
 .kontrol-table th,.kontrol-table td{padding:7px 6px;border-top:1px solid var(--garis);vertical-align:top}
+.anomali-detail summary{cursor:pointer;color:var(--navy);font-size:12px;margin-top:4px}
+.anomali-trx{display:grid;grid-template-columns:86px 1fr 90px 54px;gap:6px;font-size:11.5px;padding:2px 0;border-top:1px dashed var(--garis)}
+.anomali-trx.menyimpang{color:#991B1B;font-weight:600}
+.anomali-trx .r{text-align:right;font-variant-numeric:tabular-nums}
+.kamus-aksi{display:flex;gap:6px;flex-wrap:wrap}
+.kamus-aksi .btn{padding:5px 9px;font-size:12px}
+.kamus-peringatan{color:#92400E;font-size:11.5px}
 .kontrol-table th{text-align:left;color:var(--abu);font-size:11px;text-transform:uppercase;letter-spacing:.04em}
 .kontrol-table .r{text-align:right;font-variant-numeric:tabular-nums}
 .badge-kontrol{display:inline-block;border-radius:999px;padding:2px 7px;font-size:11px;font-weight:700;background:#eef2f7;color:var(--navy)}
@@ -639,7 +646,7 @@ dialog::backdrop{background:rgba(10,18,40,.55)}
     <div class="kontrol-tab" id="tabDashboard">
       <button class="btn btn-putih aktif" data-kontrol-tab="ringkasan">Ringkasan Admin</button>
       <button class="btn btn-putih" data-kontrol-tab="anomali">Anomali Harga</button>
-      <button class="btn btn-putih" data-kontrol-tab="standar">Standarisasi</button>
+      <button class="btn btn-putih" data-kontrol-tab="standar">Kamus Barang</button>
       <button class="btn btn-putih" data-kontrol-tab="selisih">Selisih Dapur</button>
       <button class="btn btn-putih" data-kontrol-tab="audit">Audit Revisi</button>
     </div>
@@ -1861,6 +1868,8 @@ const EJAAN_HARGA={
   mrh:'merah',pth:'putih',kps:'kupas',ijo:'hijau',knor:'knorr',passeo:'paseo',
   aqni:'agni',jrgn:'jerigen'
 };
+// Tambahan ejaan & salah ketik yang ditemukan di riwayat (Des 2026).
+Object.assign(EJAAN_HARGA,{bombai:'bombay',dolpin:'dolphin',lengkaus:'lengkuas',telung:'tepung',asan:'asam',asem:'asam'});
 const SATUAN_HARGA={
   kg:'kg',kilogram:'kg',pck:'pack',pak:'pack',pack:'pack',
   btl:'botol',botol:'botol',ltr:'liter',lt:'liter',liter:'liter',
@@ -1889,6 +1898,7 @@ function normalNamaHarga(v){
        .replace(/^(\d+(?:d\d+)?)(?:g|gr|gram)$/,'$1g');
     hasil.push(k);
   }
+  const tanpaUk=hasil.filter(k=>k!=='uk'); if(tanpaUk.length) hasil.splice(0,hasil.length,...tanpaUk);
   if(hasil.includes('full')&&hasil.includes('cream')) return hasil.filter(k=>k!=='full'&&k!=='cream').concat('fullcream').join(' ');
   return hasil.join(' ');
 }
@@ -1921,11 +1931,13 @@ function normalProdukHarga(v,unit){
   if(punya('aqua','ori')) hasil=hasil.filter(k=>k!=='ori');
   return hasil.join(' ');
 }
+Object.assign(SATUAN_HARGA,{borol:'botol',tbg:'pcs',poch:'pouch',pax:'pack',papab:'papan',ltr:'liter'});
 function normalSatuanHarga(v){
   const unit=normalHargaTeks(v).replace(/[^\p{L}\p{N}]+/gu,'');
   return SATUAN_HARGA[unit]||unit||'-';
 }
 const SATUAN_STANDAR={kg:'kg',kilogram:'kg',kilo:'kg',gr:'gram',g:'gram',gram:'gram',pc:'pcs',pcs:'pcs',buah:'pcs',biji:'pcs',pck:'pack',pak:'pack',pack:'pack',btl:'botol',botol:'botol',ltr:'liter',lt:'liter',l:'liter',liter:'liter',dus:'dus',box:'box',karton:'karton',krat:'krat',crate:'krat',tabung:'tabung',jrgn:'jerigen',jerigen:'jerigen',ppn:'papan',papa:'papan',papan:'papan',pch:'pouch',pouch:'pouch'};
+Object.assign(SATUAN_STANDAR,{borol:'botol',gln:'galon',galon:'galon',tbg:'tabung',poch:'pouch',pax:'pack',papab:'papan',bks:'bungkus',bungkus:'bungkus'});
 function standarSatuan(v){
   const u=normalHargaTeks(v).replace(/[^\p{L}\p{N}]+/gu,'');
   return SATUAN_STANDAR[u]||u||'-';
@@ -1933,7 +1945,34 @@ function standarSatuan(v){
 function judulBarang(v){
   return String(v||'').split(' ').filter(Boolean).map(k=>/^(?:kg|pcs|ml|liter|pack|dus|krat|2l|1kg)$/i.test(k)?k.toLowerCase():k.charAt(0).toLocaleUpperCase('id-ID')+k.slice(1)).join(' ');
 }
+/* ===== Kamus barang =====
+   Penggabungan nama barang yang disetujui admin. Disimpan di pengaturan id=2,
+   tidak mengubah isi invoice; hanya dipakai untuk pengelompokan (cek harga,
+   anomali, standarisasi, dan saran nama saat mengetik). */
+function kamusKosong(){ return {versi:1,gabung:{},tolak:{}}; }
+function normalisasiKamus(k){
+  const x=k&&typeof k==='object'?k:{};
+  return {versi:1,gabung:x.gabung&&typeof x.gabung==='object'?x.gabung:{},tolak:x.tolak&&typeof x.tolak==='object'?x.tolak:{}};
+}
+function kamus(){ if(!db.kamusBarang||!db.kamusBarang.gabung) db.kamusBarang=normalisasiKamus(db.kamusBarang); return db.kamusBarang; }
+function kunciBakuDi(k,key){ let x=key; const lihat=new Set(); while(k.gabung[x]?.ke&&!lihat.has(x)){ lihat.add(x); x=k.gabung[x].ke; } return x; }
+function kunciBaku(key){ return kunciBakuDi(kamus(),key); }
+function infoKunciBaku(key){
+  for(const e of Object.values(kamus().gabung)) if(e.ke===key&&e.namaBaku) return {nama:e.namaBaku,unit:e.unitBaku||key.split('|')[1]||'-'};
+  const [n,u]=key.split('|'); return {nama:judulBarang(n),unit:u||'-'};
+}
 function standarBarang(nama,unit){
+  const s=standarBarangMentah(nama,unit), baku=kunciBaku(s.key);
+  if(baku===s.key) return s;
+  const info=infoKunciBaku(baku);
+  return {...s,key:baku,nama:info.nama,unit:info.unit,berubah:true,digabung:true};
+}
+/* Nama & satuan baku untuk satu baris barang (atau aslinya bila belum digabung). */
+function barangBaku(nama,unit){
+  const s=standarBarang(nama,unit);
+  return s.digabung?{nama:s.nama,unit:s.unit,digabung:true}:{nama:String(nama||''),unit:String(unit||''),digabung:false};
+}
+function standarBarangMentah(nama,unit){
   const asliNama=String(nama||'').trim(), asliUnit=String(unit||'').trim();
   let n=normalNamaHarga(asliNama), u=standarSatuan(asliUnit);
   // Aturan sengaja konservatif: jenis, merek, ukuran, dan bentuk produk tetap dibedakan.
@@ -1981,11 +2020,13 @@ function dataHargaItem(){
     const dapur=(inv.pelanggan||'').trim();
     if(!/^\d{4}-\d{2}-\d{2}$/.test(tanggal)||!dapur) return;
     (inv.items||[]).forEach(it=>{
-      const harga=Number(it.price)||0, nama=(it.name||'').trim(), unit=normalSatuanHarga(it.unit);
+      const baku=barangBaku(it.name,it.unit), namaAsli=(it.name||'').trim();
+      const harga=Number(it.price)||0, nama=(baku.nama||'').trim(), unit=normalSatuanHarga(baku.unit);
       const kata=kataKunciHarga(nama,unit), key=`${kata.join(' ')}|${unit}`;
       if(!kata.length||!(harga>0)) return;
       if(!mentah.has(key)) mentah.set(key,{key,kata,unit,poin:[],varian:new Map()});
-      const baris=mentah.get(key), namaTampil=nama||normalNamaHarga(nama);
+      const baris=mentah.get(key), namaTampil=namaAsli||nama;
+      if(baku.digabung) baris.namaBaku=baku.nama;
       baris.poin.push({tanggal,dapur,harga,no:inv.no||'',qty:parseFloat(it.qty)||0});
       baris.varian.set(namaTampil,(baris.varian.get(namaTampil)||0)+1);
     });
@@ -1995,6 +2036,7 @@ function dataHargaItem(){
     const sama=grup.find(g=>g.unit===item.unit&&namaHargaMirip(g.kata,item.kata));
     if(!sama){ grup.push(item); return; }
     sama.poin.push(...item.poin);
+    if(item.namaBaku&&!sama.namaBaku) sama.namaBaku=item.namaBaku;
     item.varian.forEach((jumlah,nama)=>sama.varian.set(nama,(sama.varian.get(nama)||0)+jumlah));
   });
   return grup.map(g=>{
@@ -2003,7 +2045,7 @@ function dataHargaItem(){
       const bakuB=normalHargaTeks(b[0])===normalNamaHarga(b[0])?1:0;
       return bakuB-bakuA||b[1]-a[1]||a[0].localeCompare(b[0],'id');
     });
-    const nama=varian[0]?.[0]||g.kata.join(' '), aliases=varian.map(x=>x[0]);
+    const nama=g.namaBaku||varian[0]?.[0]||g.kata.join(' '), aliases=varian.map(x=>x[0]);
     return {...g,key:`${g.kata.join(' ')}|${g.unit}`,nama,aliases};
   }).sort((a,b)=>a.nama.localeCompare(b.nama,'id')||a.unit.localeCompare(b.unit,'id'));
 }
@@ -2363,7 +2405,11 @@ function dataAnomali(inv){
     const unitDapur=new Map(); baris.forEach(p=>{if(!unitDapur.has(p.dapur))unitDapur.set(p.dapur,[]);unitDapur.get(p.dapur).push(p.harga)});
     if(unitDapur.size>1){
       const perDapur=[...unitDapur].map(([d,a])=>({d,h:medianKontrol(a),jumlah:a.length}));
-      perDapur.forEach(x=>{ const lain=perDapur.filter(y=>y.d!==x.d).map(y=>y.h), acuan=medianKontrol(lain); if(!acuan)return; const persen=Math.round((x.h-acuan)/acuan*100); if(Math.abs(persen)>=20)hasil.push({...baris[0],jenis:'antar_dapur',dapur:x.d,harga:x.h,acuan,persen,no:`${x.jumlah} transaksi`,tanggalAcuan:'',sumber:'Median dapur lain',alasan:`Median ${x.d} dibanding median dapur lain`}); });
+      perDapur.forEach(x=>{ const lain=perDapur.filter(y=>y.d!==x.d).map(y=>y.h), acuan=medianKontrol(lain); if(!acuan)return; const persen=Math.round((x.h-acuan)/acuan*100); if(Math.abs(persen)<20)return;
+        const transaksi=baris.filter(p=>p.dapur===x.d).sort((a,b)=>String(a.tanggal).localeCompare(String(b.tanggal))).map(p=>({...p,persen:Math.round((p.harga-acuan)/acuan*100)}));
+        const menyimpang=transaksi.filter(p=>Math.abs(p.persen)>=20);
+        const mulai=(menyimpang[0]||transaksi[0])?.tanggal||'', akhir=(menyimpang[menyimpang.length-1]||transaksi[transaksi.length-1])?.tanggal||'';
+        hasil.push({...baris[0],jenis:'antar_dapur',dapur:x.d,harga:x.h,acuan,persen,no:`${x.jumlah} transaksi`,tanggal:akhir,mulai,akhir,transaksi,jumlahMenyimpang:menyimpang.length,tanggalAcuan:'',sumber:'Median dapur lain',alasan:`Median ${x.d} dibanding median dapur lain`}); });
     }
   });
   poin.forEach(p=>{
@@ -2373,7 +2419,36 @@ function dataAnomali(inv){
     const lokasi=LABEL_DAPUR_PASAR[p.dapur]||p.dapur, namaSumber=pasar.pasar.length?pasar.pasar.join(' & '):pasar.source;
     hasil.push({...p,jenis:'pasar_setempat',acuan:pasar.nilai,persen,tanggalAcuan:pasar.tanggal,sumber:namaSumber,namaAcuan:pasar.nama,alasan:`${persen>0?'Lebih tinggi':'Lebih rendah'} dari pasar ${lokasi}${pasar.selisihHari?` (${pasar.selisihHari} hari sebelum invoice)`:''}`});
   });
-  return hasil.sort((a,b)=>Math.abs(b.persen)-Math.abs(a.persen));
+  hasil.push(...anomaliRiwayat(inv));
+  return urutkanAnomali(hasil);
+}
+/* Lonjakan dibanding pembelian sebelumnya untuk barang & dapur yang sama.
+   Berlaku juga untuk barang bermerek (mis. saus) yang tidak punya harga pasar resmi. */
+function selisihHariTgl(a,b){ return Math.round((new Date(b+'T12:00:00+07:00')-new Date(a+'T12:00:00+07:00'))/86400000); }
+function anomaliRiwayat(invPeriode){
+  const idPeriode=new Set(invPeriode.map(x=>x.id)), grup=new Map(), hasil=[];
+  poinKontrol(invoiceTerbit()).forEach(p=>{ if(!/^\d{4}-\d{2}-\d{2}$/.test(String(p.tanggal)))return; const k=p.key+'#'+p.dapur; if(!grup.has(k))grup.set(k,[]); grup.get(k).push(p); });
+  grup.forEach(arr=>{
+    arr.sort((a,b)=>String(a.tanggal).localeCompare(String(b.tanggal)));
+    arr.forEach(p=>{
+      if(!idPeriode.has(p.invoiceId))return;
+      const sebelumnya=arr.filter(q=>q.tanggal<p.tanggal&&selisihHariTgl(q.tanggal,p.tanggal)<=120).slice(-5);
+      if(sebelumnya.length<3)return;
+      const acuan=medianKontrol(sebelumnya.map(q=>q.harga)); if(!acuan)return;
+      const persen=Math.round((p.harga-acuan)/acuan*100); if(Math.abs(persen)<20)return;
+      hasil.push({...p,jenis:'riwayat',acuan,persen,sebelumnya,
+        sumber:`Median ${sebelumnya.length} pembelian sebelumnya di dapur yang sama`,
+        rentangAcuan:`${tglIndo(sebelumnya[0].tanggal)} – ${tglIndo(sebelumnya[sebelumnya.length-1].tanggal)}`,
+        alasan:`${persen>0?'Naik':'Turun'} dibanding pembelian sebelumnya`});
+    });
+  });
+  return hasil;
+}
+let urutAnomaliAktif='terbaru';
+function urutkanAnomali(arr){
+  return arr.sort(urutAnomaliAktif==='selisih'
+    ? (a,b)=>Math.abs(b.persen)-Math.abs(a.persen)
+    : (a,b)=>String(b.akhir||b.tanggal||'').localeCompare(String(a.akhir||a.tanggal||''))||Math.abs(b.persen)-Math.abs(a.persen));
 }
 function dataStandar(inv){
   const m=new Map(); poinKontrol(inv).forEach(p=>{ if(!m.has(p.key))m.set(p.key,{nama:p.nama,unit:p.unit,varian:new Map(),jumlah:0,nilai:0}); const x=m.get(p.key), label=`${p.namaAsli} · ${p.unitAsli||'-'}`; x.varian.set(label,(x.varian.get(label)||0)+1);x.jumlah++;x.nilai+=p.nilai; });
@@ -2390,19 +2465,81 @@ function dataSelisih(inv){
 }
 function renderRingkasanKontrol(d){
   const anom=dataAnomali(d.inv), antar=anom.filter(x=>x.jenis==='antar_dapur'), pasar=anom.filter(x=>x.jenis==='pasar_setempat'), duplikat=kandidatDuplikat(d.inv), sel=dataSelisih(d.inv), revisi=aktivitasKontrol.filter(a=>a.action==='revised'&&($('dashPeriode').value==='_semua'||String(a.created_at).slice(0,7)===$('dashPeriode').value)).length, rata=d.inv.length?Math.round(d.total/d.inv.length):0;
-  let perhatian=[]; if(d.st.Belum)perhatian.push(`${d.st.Belum} invoice belum berstatus lunas`); if(antar.length)perhatian.push(`${antar.length} anomali antar dapur`); if(pasar.length)perhatian.push(`${pasar.length} anomali terhadap pasar setempat`); if(duplikat.length)perhatian.push(`${duplikat.length} kelompok invoice berpotensi duplikat`); if(!perhatian.length)perhatian.push('Tidak ada peringatan utama pada periode ini');
+  let perhatian=[]; if(d.st.Belum)perhatian.push(`${d.st.Belum} invoice belum berstatus lunas`); if(antar.length)perhatian.push(`${antar.length} anomali antar dapur`); if(pasar.length)perhatian.push(`${pasar.length} anomali terhadap pasar setempat`); const riwayatN=anom.filter(x=>x.jenis==='riwayat').length; if(riwayatN)perhatian.push(`${riwayatN} lonjakan dibanding riwayat harga`); if(duplikat.length)perhatian.push(`${duplikat.length} kelompok invoice berpotensi duplikat`); if(!perhatian.length)perhatian.push('Tidak ada peringatan utama pada periode ini');
   return `<div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:14px">${kartu('Total Invoice',d.inv.length,'var(--navy)')}${kartu('Total Belanja',rupiah(d.total),'var(--navy)')}${kartu('Rata-rata / Invoice',rupiah(rata),'var(--navy)')}${kartu('Revisi Tercatat',revisi,'var(--navy)')}</div><div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:14px">${kartu('🟢 Lunas',rupiah(d.stNilai.Lunas),'#1a7f3c',d.st.Lunas+' invoice')}${kartu('🔴 Belum Lunas',rupiah((d.stNilai.Belum||0)+(d.stNilai.Sebagian||0)),'#c0392b',(d.st.Belum+d.st.Sebagian)+' invoice')}${kartu('Antar Dapur',antar.length,antar.length?'#c0392b':'#1a7f3c','selisih ≥20%')}${kartu('Pasar Setempat',pasar.length,pasar.length?'#c0392b':'#1a7f3c','selisih ≥20%')}</div><div class="panel" style="margin-bottom:12px"><h2>Ringkasan Otomatis</h2><div class="kontrol-note">${sel.atas?`Dapur dengan nilai belanja tertinggi adalah <b>${esc(sel.atas.nama)}</b> sebesar <b>${rupiah(sel.atas.total)}</b>, selisih <b>${rupiah(sel.gap)}</b> dari rata-rata dapur lain. `:''}${perhatian.map(x=>`<span style="display:block">• ${esc(x)}</span>`).join('')}</div></div>${htmlTabelDapur(d.dapurArr)}`;
 }
 function htmlTabelDapur(arr){ return `<div class="panel"><h2>Belanja per Dapur</h2><table class="kontrol-table"><tr><th>Dapur</th><th class="r">Invoice</th><th class="r">Total</th></tr>${arr.map(x=>`<tr><td>${esc(x.nama)}</td><td class="r">${x.jml}</td><td class="r">${rupiah(x.total)}</td></tr>`).join('')}</table></div>`; }
+const LABEL_ANOMALI={antar_dapur:'Antar Dapur',pasar_setempat:'Pasar Setempat',riwayat:'Riwayat Harga'};
+function htmlKapanAnomali(x){
+  if(x.jenis==='antar_dapur'){
+    const detail=x.transaksi.slice(-30).reverse().map(p=>`<div class="anomali-trx${Math.abs(p.persen)>=20?' menyimpang':''}"><span>${esc(tglIndo(p.tanggal))}</span><span>${esc(p.no||'-')}</span><span class="r">${rupiah(p.harga)}</span><span class="r">${p.persen>0?'+':''}${p.persen}%</span></div>`).join('');
+    return `<b>Sejak ${esc(tglIndo(x.mulai))}</b><div class="kecil">terakhir ${esc(tglIndo(x.akhir))} · ${x.jumlahMenyimpang} dari ${x.transaksi.length} transaksi menyimpang ≥20%</div><details class="anomali-detail"><summary>Lihat transaksi</summary>${detail}${x.transaksi.length>30?`<div class="kecil">Menampilkan 30 transaksi terakhir.</div>`:''}</details>`;
+  }
+  const inti=`<b>${esc(tglIndo(x.tanggal))}</b><div class="kecil">${esc(x.no||'-')}</div>`;
+  if(x.jenis==='riwayat'){
+    const detail=x.sebelumnya.slice().reverse().map(p=>`<div class="anomali-trx"><span>${esc(tglIndo(p.tanggal))}</span><span>${esc(p.no||'-')}</span><span class="r">${rupiah(p.harga)}</span><span></span></div>`).join('');
+    return inti+`<details class="anomali-detail"><summary>Pembelian sebelumnya</summary>${detail}</details>`;
+  }
+  return inti;
+}
 function htmlTabelAnomali(data,jenis){
-  if(!data.length)return `<div class="kosong">Tidak ada anomali ${jenis==='antar_dapur'?'antar dapur':'terhadap pasar setempat'} pada periode ini.</div>`;
-  return `<table class="kontrol-table"><tr><th>Label</th><th>Barang</th><th>Dapur / Invoice</th><th class="r">Harga</th><th class="r">Acuan</th><th class="r">Selisih</th><th>Sumber pembanding</th></tr>${data.slice(0,150).map(x=>`<tr><td><span class="badge-kontrol ${jenis==='pasar_setempat'?'hijau':''}">${jenis==='antar_dapur'?'Antar Dapur':'Pasar Setempat'}</span></td><td>${esc(x.nama)} · ${esc(x.unit)}${x.namaAcuan?`<div class="kecil">Acuan: ${esc(x.namaAcuan)}</div>`:''}</td><td>${esc(x.dapur)}<div class="kecil">${esc(x.no)}</div></td><td class="r">${rupiah(x.harga)}</td><td class="r">${rupiah(x.acuan)}</td><td class="r"><span class="badge-kontrol ${Math.abs(x.persen)>=50?'merah':'kuning'}">${x.persen>0?'+':''}${x.persen}%</span></td><td>${esc(x.alasan)}${x.sumber?`<div class="kecil">${esc(x.sumber)}${x.tanggalAcuan?` · ${esc(tglIndo(x.tanggalAcuan))}`:''}</div>`:''}</td></tr>`).join('')}</table>`;
+  if(!data.length)return `<div class="kosong">Tidak ada anomali ${({antar_dapur:'antar dapur',pasar_setempat:'terhadap pasar setempat',riwayat:'terhadap riwayat harga'})[jenis]} pada periode ini.</div>`;
+  return `<div class="tabel-scroll"><table class="kontrol-table"><tr><th>Barang</th><th>Kapan terjadi</th><th>Dapur</th><th class="r">Harga</th><th class="r">Acuan</th><th class="r">Selisih</th><th>Pembanding</th></tr>${data.slice(0,150).map(x=>`<tr><td><span class="badge-kontrol ${jenis==='pasar_setempat'?'hijau':''}">${LABEL_ANOMALI[jenis]}</span><div><b>${esc(x.nama)}</b> · ${esc(x.unit)}</div>${x.namaAcuan?`<div class="kecil">Acuan: ${esc(x.namaAcuan)}</div>`:''}${x.namaAsli&&normalHargaTeks(x.namaAsli)!==normalHargaTeks(x.nama)&&jenis!=='antar_dapur'?`<div class="kecil">Tertulis: ${esc(x.namaAsli)}</div>`:''}</td><td>${htmlKapanAnomali(x)}</td><td>${esc(x.dapur)}${jenis==='antar_dapur'?`<div class="kecil">${esc(x.no)}</div>`:''}</td><td class="r">${rupiah(Math.round(x.harga))}</td><td class="r">${rupiah(Math.round(x.acuan))}</td><td class="r"><span class="badge-kontrol ${Math.abs(x.persen)>=50?'merah':'kuning'}">${x.persen>0?'+':''}${x.persen}%</span></td><td>${esc(x.alasan)}${x.sumber?`<div class="kecil">${esc(x.sumber)}${x.tanggalAcuan?` · ${esc(tglIndo(x.tanggalAcuan))}`:''}${x.rentangAcuan?` · ${esc(x.rentangAcuan)}`:''}</div>`:''}</td></tr>`).join('')}</table></div>${data.length>150?`<div class="kecil">Menampilkan 150 dari ${data.length}.</div>`:''}`;
 }
 function renderAnomaliKontrol(d){
-  const data=dataAnomali(d.inv), antar=data.filter(x=>x.jenis==='antar_dapur'), pasar=data.filter(x=>x.jenis==='pasar_setempat'), dup=kandidatDuplikat(d.inv);
-  return `<div class="kontrol-note" style="margin-bottom:12px"><b>Antar Dapur</b> membandingkan median harga barang yang sama dengan median dapur lain. <b>Pasar Setempat</b> membandingkan harga invoice dengan harga resmi wilayah dapur pada tanggal terdekat sebelum invoice. Keduanya ditandai mulai selisih 20%.</div><div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:12px">${kartu('Antar Dapur',antar.length,antar.length?'#c0392b':'#1a7f3c')}${kartu('Pasar Setempat',pasar.length,pasar.length?'#c0392b':'#1a7f3c')}${kartu('Invoice Mirip Persis',dup.length,dup.length?'#b8860b':'#1a7f3c')}</div><div class="panel" style="margin-bottom:12px"><h2>Anomali Antar Dapur</h2>${htmlTabelAnomali(antar,'antar_dapur')}</div><div class="panel" style="margin-bottom:12px"><h2>Anomali terhadap Pasar Setempat</h2>${hargaPasarMemuat&&!hargaPasar.length?'<div class="kosong">Sedang memuat harga pasar…</div>':htmlTabelAnomali(pasar,'pasar_setempat')}</div><div class="panel"><h2>Kandidat Invoice Duplikat</h2>${dup.length?dup.map(g=>`<div class="item-riwayat"><div class="info"><b>${esc(g.map(x=>x.no).join(' · '))}</b><span>${esc(g[0].pelanggan)} · ${tglIndo(g[0].tanggal)} · ${rupiah(g[0].total)}</span></div></div>`).join(''):'<div class="kosong">Tidak ada invoice yang isinya sama persis.</div>'}</div>`;
+  const data=dataAnomali(d.inv), antar=data.filter(x=>x.jenis==='antar_dapur'), pasar=data.filter(x=>x.jenis==='pasar_setempat'), riwayat=data.filter(x=>x.jenis==='riwayat'), dup=kandidatDuplikat(d.inv);
+  return `<div class="kontrol-note" style="margin-bottom:12px"><b>Antar Dapur</b> membandingkan median harga barang yang sama dengan median dapur lain. <b>Pasar Setempat</b> membandingkan harga invoice dengan harga resmi wilayah dapur pada tanggal terdekat sebelum invoice. <b>Riwayat Harga</b> membandingkan harga dengan median 3–5 pembelian sebelumnya di dapur yang sama (maks. 120 hari), sehingga barang bermerek seperti saus juga terpantau. Semua ditandai mulai selisih 20%; kolom <b>Kapan terjadi</b> menunjukkan tanggal dan nomor invoice.</div><div class="riwayat-filter" style="padding:0 0 10px" role="group" aria-label="Urutkan anomali"><button class="btn btn-putih${urutAnomaliAktif==='terbaru'?' aktif':''}" data-urut-anomali="terbaru">Terbaru dulu</button><button class="btn btn-putih${urutAnomaliAktif==='selisih'?' aktif':''}" data-urut-anomali="selisih">Selisih terbesar</button></div><div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:12px">${kartu('Antar Dapur',antar.length,antar.length?'#c0392b':'#1a7f3c')}${kartu('Pasar Setempat',pasar.length,pasar.length?'#c0392b':'#1a7f3c')}${kartu('Riwayat Harga',riwayat.length,riwayat.length?'#c0392b':'#1a7f3c')}${kartu('Invoice Mirip Persis',dup.length,dup.length?'#b8860b':'#1a7f3c')}</div><div class="panel" style="margin-bottom:12px"><h2>Anomali Antar Dapur</h2>${htmlTabelAnomali(antar,'antar_dapur')}</div><div class="panel" style="margin-bottom:12px"><h2>Anomali terhadap Pasar Setempat</h2>${hargaPasarMemuat&&!hargaPasar.length?'<div class="kosong">Sedang memuat harga pasar…</div>':htmlTabelAnomali(pasar,'pasar_setempat')}</div><div class="panel" style="margin-bottom:12px"><h2>Anomali terhadap Riwayat Harga</h2>${htmlTabelAnomali(riwayat,'riwayat')}</div><div class="panel"><h2>Kandidat Invoice Duplikat</h2>${dup.length?dup.map(g=>`<div class="item-riwayat"><div class="info"><b>${esc(g.map(x=>x.no).join(' · '))}</b><span>${esc(g[0].pelanggan)} · ${tglIndo(g[0].tanggal)} · ${rupiah(g[0].total)}</span></div></div>`).join(''):'<div class="kosong">Tidak ada invoice yang isinya sama persis.</div>'}</div>`;
 }
-function renderStandarKontrol(d){ const data=dataStandar(d.inv); return `<div class="kontrol-note" style="margin-bottom:12px">Riwayat tidak diubah otomatis. Sistem menampilkan nama dan satuan standar saat mengetik, sementara jenis, merek, ukuran, frozen/fillet, dan kemasan tetap dipisahkan.</div><div class="panel"><h2>Usulan Standarisasi</h2>${data.length?`<table class="kontrol-table"><tr><th>Nama & satuan standar</th><th>Variasi ditemukan</th><th class="r">Pemakaian</th><th class="r">Nilai</th></tr>${data.slice(0,200).map(x=>`<tr><td><b>${esc(x.nama)}</b> · ${esc(x.unit)}</td><td>${x.varianArr.map(([v,n])=>`${esc(v)} <span class="badge-kontrol">${n}×</span>`).join('<br>')}</td><td class="r">${x.jumlah}</td><td class="r">${rupiah(x.nilai)}</td></tr>`).join('')}</table>`:'<div class="kosong">Semua penulisan pada periode ini sudah konsisten.</div>'}</div>`; }
+/* Usulan penggabungan: barang dengan satuan sama yang hanya beda ejaan atau beda satu kata. */
+const KATA_PEMBEDA=/^(merah|putih|hijau|hitam|kuning|kupas|bubuk|halus|kasar|giling|frozen|fillet|tepung|manis|asin|pasir|kecil|besar|sedang|jumbo|muda|tua|import|lokal|premium|medium|super|cair|kering|basah|segar|dada|paha|sayap|ceker|kepala|cina|ambon|refill|daun|biji)$/;
+let grupUsulanKamus=new Map();
+function usulanKamus(){
+  const grup=new Map();
+  poinKontrol(invoiceTerbit()).forEach(p=>{
+    if(!grup.has(p.key)) grup.set(p.key,{key:p.key,nama:p.nama,unit:p.unit,n:0,min:Infinity,max:0,varian:new Map()});
+    const g=grup.get(p.key); g.n++; g.min=Math.min(g.min,p.harga); g.max=Math.max(g.max,p.harga);
+    g.varian.set(p.namaAsli,(g.varian.get(p.namaAsli)||0)+1);
+  });
+  grupUsulanKamus=grup;
+  const perUnit=new Map(); grup.forEach(g=>{ if(!perUnit.has(g.unit))perUnit.set(g.unit,[]); perUnit.get(g.unit).push(g); });
+  const tolak=kamus().tolak, hasil=[];
+  perUnit.forEach(arr=>{
+    for(let i=0;i<arr.length;i++) for(let j=i+1;j<arr.length;j++){
+      const a=arr[i], b=arr[j], ka=a.key.split('|')[0].split(' ').filter(Boolean), kb=b.key.split('|')[0].split(' ').filter(Boolean);
+      if(!ka.length||!kb.length) continue;
+      const id=[a.key,b.key].sort().join(' ⇄ '); if(tolak[id]) continue;
+      let alasan='', beda=[];
+      if(ka.length===kb.length&&namaHargaMirip(ka,kb)){ alasan='Ejaan mirip'; beda=ka.filter((w,x)=>w!==kb[x]).concat(kb.filter((w,x)=>w!==ka[x])); }
+      else if(Math.abs(ka.length-kb.length)===1){
+        const [besar,kecil]=ka.length>kb.length?[ka,kb]:[kb,ka], sk=new Set(kecil);
+        if(kecil.every(w=>besar.includes(w))){ beda=besar.filter(w=>!sk.has(w)); alasan=`Beda kata “${beda.join(' ')}”`; }
+      }
+      if(!alasan) continue;
+      const ukuran=beda.some(w=>/\d/.test(w)), pembeda=beda.some(w=>KATA_PEMBEDA.test(w));
+      hasil.push({id,a,b,alasan,ukuran,pembeda,skor:(pembeda||ukuran?0:100000)+a.n+b.n});
+    }
+  });
+  return hasil.sort((x,y)=>y.skor-x.skor).slice(0,80);
+}
+function htmlGrupKamus(g){
+  const contoh=[...g.varian].sort((x,y)=>y[1]-x[1]).slice(0,3).map(([v,n])=>`${esc(v)} (${n}×)`).join(', ');
+  return `<b>${esc(g.nama)}</b> · ${esc(g.unit)} <span class="badge-kontrol">${g.n}×</span><div class="kecil">${rupiah(g.min)}${g.max>g.min?` – ${rupiah(g.max)}`:''}</div><div class="kecil">Tertulis: ${contoh}</div>`;
+}
+function renderStandarKontrol(d){
+  const admin=bolehAdmin(), usulan=usulanKamus(), gabung=Object.entries(kamus().gabung).sort((a,b)=>String(b[1].waktu||'').localeCompare(String(a[1].waktu||''))), data=dataStandar(d.inv);
+  const tombol=(dari,ke,label)=>`<button class="btn btn-putih" data-kamus="gabung" data-dari="${esc(dari)}" data-ke="${esc(ke)}">${label}</button>`;
+  return `<div class="kontrol-note" style="margin-bottom:12px"><b>Kamus Barang</b> menyatukan nama barang yang sebenarnya sama agar cek harga, anomali, dan saran nama memakai satu kelompok. Isi invoice lama <b>tidak diubah</b>; penggabungan bisa dibatalkan kapan saja. Ejaan & satuan yang jelas sama (mis. btl/botol, gln/galon, bombai/bombay) sudah disatukan otomatis.${admin?'':' <b>Hanya admin</b> yang dapat menyetujui penggabungan.'}</div>
+  <div class="panel" style="margin-bottom:12px"><h2>Usulan Penggabungan (${usulan.length})</h2>${usulan.length?`<div class="tabel-scroll"><table class="kontrol-table"><tr><th>Barang A</th><th>Barang B</th><th>Alasan</th>${admin?'<th>Tindakan</th>':''}</tr>${usulan.map(u=>`<tr><td>${htmlGrupKamus(u.a)}</td><td>${htmlGrupKamus(u.b)}</td><td>${esc(u.alasan)}${u.pembeda?'<div class="kamus-peringatan">⚠ Kata ini biasanya membedakan jenis — pastikan memang sama.</div>':''}${u.ukuran?'<div class="kamus-peringatan">⚠ Ada perbedaan ukuran/isi — gabungkan hanya bila kemasannya sama.</div>':''}</td>${admin?`<td><div class="kamus-aksi">${tombol(u.b.key,u.a.key,'Pakai A')}${tombol(u.a.key,u.b.key,'Pakai B')}<button class="btn btn-putih" data-kamus="tolak" data-id="${esc(u.id)}">Beda barang</button></div></td>`:''}</tr>`).join('')}</table></div>`:'<div class="kosong">Tidak ada usulan penggabungan baru.</div>'}</div>
+  <div class="panel" style="margin-bottom:12px"><h2>Sudah Digabung (${gabung.length})</h2>${gabung.length?`<table class="kontrol-table"><tr><th>Ditulis sebagai</th><th>Digabung ke</th><th>Oleh</th>${admin?'<th></th>':''}</tr>${gabung.map(([dari,e])=>`<tr><td>${esc(e.namaVarian||dari.split('|')[0])} · ${esc(dari.split('|')[1]||'')}</td><td><b>${esc(infoKunciBaku(kunciBaku(dari)).nama)}</b> · ${esc(infoKunciBaku(kunciBaku(dari)).unit)}</td><td class="kecil">${esc(e.oleh||'-')}<br>${e.waktu?esc(new Date(e.waktu).toLocaleString('id-ID',{dateStyle:'medium',timeStyle:'short'})):''}</td>${admin?`<td><button class="btn btn-putih" data-kamus="batal" data-dari="${esc(dari)}">Batalkan</button></td>`:''}</tr>`).join('')}</table>`:'<div class="kosong">Belum ada penggabungan.</div>'}</div>
+  <div class="panel"><h2>Variasi Penulisan pada Periode Ini</h2>${data.length?`<table class="kontrol-table"><tr><th>Nama & satuan standar</th><th>Variasi ditemukan</th><th class="r">Pemakaian</th><th class="r">Nilai</th></tr>${data.slice(0,200).map(x=>`<tr><td><b>${esc(x.nama)}</b> · ${esc(x.unit)}</td><td>${x.varianArr.map(([v,n])=>`${esc(v)} <span class="badge-kontrol">${n}×</span>`).join('<br>')}</td><td class="r">${x.jumlah}</td><td class="r">${rupiah(x.nilai)}</td></tr>`).join('')}</table>`:'<div class="kosong">Semua penulisan pada periode ini sudah konsisten.</div>'}</div>`;
+}
+async function ubahKamusBarang(ubah){
+  if(!sb||!bolehAdmin()) throw new Error('Hanya admin yang dapat mengubah kamus barang.');
+  const r=await sb.from('pengaturan').select('data').eq('id',2).maybeSingle(); if(r.error) throw r.error;
+  const terbaru=normalisasiKamus(r.data?.data); ubah(terbaru);
+  const {error}=await sb.from('pengaturan').upsert({id:2,data:{jenis:'kamus_barang',...terbaru}}); if(error) throw error;
+  db.kamusBarang=terbaru; katalogBarangCache=null; await simpanDB();
+}
 function renderSelisihKontrol(d){ const x=dataSelisih(d.inv); if(x.urut.length<2)return '<div class="kosong">Perlu minimal dua dapur untuk membandingkan.</div>'; const totalGap=x.gap||1; return `<div class="kontrol-note" style="margin-bottom:12px"><b>${esc(x.atas.nama)}</b> lebih tinggi ${rupiah(x.gap)} dari rata-rata dapur lain. Kontributor di bawah dihitung dari nilai barang (jumlah × harga), sehingga mencakup perbedaan volume dan harga.</div><div class="panel" style="margin-bottom:12px"><h2>Penyebab Utama per Kategori</h2><table class="kontrol-table"><tr><th>Kategori</th><th class="r">${esc(x.atas.nama)}</th><th class="r">Rata-rata lain</th><th class="r">Kontribusi selisih</th></tr>${x.drivers.map(y=>`<tr><td>${esc(y.nama)}</td><td class="r">${rupiah(y.atas)}</td><td class="r">${rupiah(y.lain)}</td><td class="r"><b>${rupiah(y.selisih)}</b> · ${Math.round(y.selisih/totalGap*100)}%</td></tr>`).join('')}</table></div><div class="panel"><h2>Barang Pendorong Selisih</h2><table class="kontrol-table"><tr><th>Barang</th><th class="r">${esc(x.atas.nama)}</th><th class="r">Rata-rata lain</th><th class="r">Selisih</th></tr>${x.items.map(y=>`<tr><td>${esc(y.nama)}</td><td class="r">${rupiah(y.atas)}</td><td class="r">${rupiah(y.lain)}</td><td class="r">${rupiah(y.selisih)}</td></tr>`).join('')}</table></div>`; }
 function renderAuditKontrol(){ const p=$('dashPeriode').value, data=aktivitasKontrol.filter(a=>a.action==='revised'&&(p==='_semua'||String(a.created_at).slice(0,7)===p)); return `<div class="kontrol-note" style="margin-bottom:12px">Revisi baru menyimpan siapa, kapan, serta nilai sebelum dan sesudah. Revisi lama tetap tercatat, tetapi mungkin belum memiliki rincian perubahan.</div>${data.length?data.map(htmlAktivitas).join(''):'<div class="kosong">Belum ada revisi pada periode ini.</div>'}`; }
 function renderDashboard(){
@@ -2414,6 +2551,33 @@ function renderDashboard(){
 $('btnDashboard').addEventListener('click', async()=>{ isiPilihanPeriode(); $('dlgDashboard').showModal(); $('isiDashboard').innerHTML='<div class="kosong">Menyiapkan pusat kontrol…</div>'; try{await muatAktivitasKontrol();}catch(e){} renderDashboard(); });
 $('btnTutupDashboard').addEventListener('click', ()=>$('dlgDashboard').close());
 $('dashPeriode').addEventListener('change', renderDashboard);
+$('isiDashboard').addEventListener('click', async e=>{
+  const u=e.target.closest('[data-urut-anomali]');
+  if(u){ urutAnomaliAktif=u.dataset.urutAnomali; renderDashboard(); return; }
+  const b=e.target.closest('[data-kamus]'); if(!b) return;
+  const aksi=b.dataset.kamus, oleh=sbProfil?.nama||sbProfil?.email||'Admin', waktu=new Date().toISOString();
+  try{
+    if(aksi==='gabung'){
+      const dari=b.dataset.dari, ke=b.dataset.ke, v=grupUsulanKamus.get(dari), g=grupUsulanKamus.get(ke); if(!v||!g) return;
+      if(!confirm(`Gabungkan “${v.nama} · ${v.unit}” ke “${g.nama} · ${g.unit}”?
+
+Isi invoice tidak diubah. Penggabungan hanya dipakai untuk cek harga, anomali, dan saran nama, dan bisa dibatalkan.`)) return;
+      b.disabled=true;
+      await ubahKamusBarang(k=>{
+        const tujuan=kunciBakuDi(k,ke); if(tujuan===dari) throw new Error('Penggabungan ini akan membentuk lingkaran.');
+        k.gabung[dari]={ke:tujuan,namaBaku:g.nama,unitBaku:g.unit,namaVarian:v.nama,oleh,waktu};
+        Object.values(k.gabung).forEach(x=>{ if(x.ke===dari){ x.ke=tujuan; x.namaBaku=g.nama; x.unitBaku=g.unit; } });
+      });
+    }else if(aksi==='tolak'){
+      b.disabled=true; const id=b.dataset.id;
+      await ubahKamusBarang(k=>{ k.tolak[id]={oleh,waktu}; });
+    }else if(aksi==='batal'){
+      const dari=b.dataset.dari; if(!confirm('Batalkan penggabungan ini? Nama tersebut akan dihitung terpisah lagi.')) return;
+      b.disabled=true; await ubahKamusBarang(k=>{ delete k.gabung[dari]; });
+    }
+    renderDashboard();
+  }catch(err){ b.disabled=false; alert('Kamus barang gagal disimpan: '+(err.message||err)); }
+});
 $('tabDashboard').addEventListener('click',e=>{const b=e.target.closest('[data-kontrol-tab]');if(!b)return;kontrolTabAktif=b.dataset.kontrolTab;renderDashboard();});
 
 /* ================== FORM BARU / ISI ================== */
@@ -2757,6 +2921,11 @@ async function sbTarik(){
     if(d.telp) db.telp = d.telp;
     if(d.counter) Object.keys(d.counter).forEach(k=>{ db.counter[k]=Math.max(db.counter[k]||0, d.counter[k]); });
   }
+  try{
+    const pk = await sb.from('pengaturan').select('data').eq('id',2).maybeSingle();
+    if(!pk.error && pk.data && pk.data.data) db.kamusBarang = normalisasiKamus(pk.data.data);
+    katalogBarangCache = null;
+  }catch(e){ /* kamus opsional; analisis tetap jalan tanpa penggabungan */ }
   bersihkanDataTerhapus();
   bangunDaftarDariInvoice();
   await simpanDB(); isiDatalistPelanggan(); perbarui();
